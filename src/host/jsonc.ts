@@ -78,6 +78,79 @@ function findBlockSpan(text: string, blockKey: string): { start: number; end: nu
   return null
 }
 
+/** 在文本中定位 propKey 属性的标量值区间（字符串/数字/布尔/null）。 */
+function findScalarValue(text: string, propKey: string): { start: number; end: number } | null {
+  const keyRe = new RegExp('"' + propKey + '"\\s*:', 'g')
+  let m
+  while ((m = keyRe.exec(text)) !== null) {
+    const i = skipTrivia(text, keyRe.lastIndex)
+    const ch = text[i]
+    // 字符串/数字/布尔/null：按值类型扫描到结束分界。
+    if (ch === '"' || ch === "'") {
+      let j = i + 1
+      while (j < text.length) {
+        const c = text[j]
+        if (c === '\\') { j += 2; continue }
+        if (c === ch) { j++; break }
+        j++
+      }
+      return { start: i, end: j }
+    }
+    const num = /^-?(?:\d+\.?\d*|\.\d+)(?:[eE][+-]?\d+)?/.exec(text.slice(i))
+    if (num) return { start: i, end: i + num[0].length }
+    const boolNull = /^(true|false|null)\b/.exec(text.slice(i))
+    if (boolNull) return { start: i, end: i + boolNull[0].length }
+    return null
+  }
+  return null
+}
+
+/** 返回 text 中 i（不含）之前最近的非空白/非注释字符下标；找不到返回 -1。 */
+function prevCodeCharIndex(text: string, i: number): number {
+  let j = i - 1
+  while (j >= 0) {
+    const c = text[j]
+    // 块注释结束 `*/`：回跳到块注释起点 `/*` 之前。
+    if (c === '/' && j > 0 && text[j - 1] === '*') {
+      const start = text.lastIndexOf('/*', j - 1)
+      j = start < 0 ? -1 : start - 1
+      continue
+    }
+    if (/\s/.test(c)) { j--; continue }
+    return j
+  }
+  return -1
+}
+
+/**
+ * 在 blockKey 对象内替换/插入一个标量属性值，保留注释；找不到对象时返回 null。
+ * 属性已存在则原地替换，不存在则在对象末尾插入（自动补逗号）。
+ */
+export function applyConfigSetScalar(raw: string, blockKey: string, propKey: string, value: string | number | boolean): string | null {
+  const block = findBlockSpan(raw, blockKey)
+  if (block === null) return null
+  const literal = typeof value === 'string' ? JSON.stringify(value) : String(value)
+  const inner = raw.slice(block.start, block.end)
+  const existing = findScalarValue(inner, propKey)
+  if (existing !== null) {
+    const start = block.start + existing.start
+    const end = block.start + existing.end
+    return raw.slice(0, start) + literal + raw.slice(end)
+  }
+  // 不存在则插入到最后一个成员之后（紧贴末个代码字符，视需要补逗号）。
+  const closeAt = block.end - 1
+  const lastCode = prevCodeCharIndex(raw, closeAt)
+  const isEmpty = lastCode <= block.start
+  const needComma = !isEmpty && raw[lastCode] !== '{' && raw[lastCode] !== ',' && raw[lastCode] !== '['
+  const insertAt = isEmpty ? block.start + 1 : lastCode + 1
+  // 取 block 内既有成员的缩进宽度，保证插入项对齐。
+  const indentMatch = /\n([ \t]*)\S[\s\S]*$/.exec(raw.slice(block.start + 1, closeAt))
+  const indent = indentMatch ? indentMatch[1] : '  '
+  const separator = isEmpty ? '\n' + indent : (needComma ? ',' : '') + '\n' + indent
+  const closeTail = isEmpty ? '' : raw.slice(insertAt, closeAt)
+  return raw.slice(0, insertAt) + separator + JSON.stringify(propKey) + ': ' + literal + closeTail + raw.slice(closeAt)
+}
+
 /** 在文本中定位 propKey 属性的字符串/数组值区间，保留原始片段与类型。 */
 function findPropValue(text: string, propKey: string): { start: number; end: number; raw: string; kind: 'string' | 'array' } | null {
   const keyRe = new RegExp('"' + propKey + '"\\s*:', 'g')

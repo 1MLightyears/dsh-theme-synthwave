@@ -72,7 +72,9 @@ You can also open or copy the current profile's config file path from the "DeepS
 
 The plugin looks for `config.dsh-theme-synthwave.jsonc` in the current profile directory (usually `$DSH_HOME/profiles/<profile>/`); if it does not exist, the plugin creates one with built-in defaults. [`config.dsh-theme-synthwave.example.jsonc`](./config.dsh-theme-synthwave.example.jsonc) is a commented reference template you can follow.
 
-In the "DeepSeek Harness: 合成波风格主题" card you can perform the common operations directly: choose/upload an image or video, remove a video or a single image from the "Current background media" list, apply a media source via URL or bare filename, and edit the config file text ("Save" writes it, "Cancel" discards unsaved changes). If the config file fails to parse, the plugin temporarily applies defaults **without modifying the file**, and shows a notice suggesting you delete it (the plugin will recreate a default) or fix it against the example file.
+In the "DeepSeek Harness: 合成波风格主题" card you can perform the common operations directly: choose/upload an image or a dynamic background, remove a dynamic background or a single image from the "Current background media" list, apply a media source via URL or bare filename, configure the dynamic background's autoplay policy and cache duration, clear all cached dynamic backgrounds, and edit the config file text ("Save" writes it, "Cancel" discards unsaved changes). If the config file fails to parse, the plugin temporarily applies defaults **without modifying the file**, and shows a notice suggesting you delete it (the plugin will recreate a default) or fix it against the example file.
+
+> **Mobile autoplay note**: a dynamic background can be large. To save data, mobile never autoplays by default (`background.video.autoplay` defaults to `never`). Whenever the dynamic background is already cached locally (Cache Storage hit) it will autoplay with no extra data; otherwise the page shows a "Load dynamic background" button (annotated with the file size when known; remote-URL sizes are unknown), which downloads and plays only after a tap.
 
 A minimal example without comments:
 
@@ -96,7 +98,9 @@ A minimal example without comments:
       "path": "background.mp4",
       "loop": true,
       "muted": true,
-      "objectFit": "cover"
+      "objectFit": "cover",
+      "autoplay": "never",
+      "cacheDays": 30
     },
     "images": {
       "paths": ["background.jpg"],
@@ -116,13 +120,16 @@ A minimal example without comments:
 | ----------------------------------------- | --------------------------------------------------------------------------------------------------- |
 | `GET /synthwave-theme-config`           | Returns the resolved JSON config (including`configPath`) for the browser half.                    |
 | `POST /synthwave-theme-config/open`     | Opens the current profile's config file with the OS default handler.                                |
-| `POST /synthwave-theme-config/remove`   | Removes the video record, or removes a given image from the image list, and writes the config back. |
-| `GET /synthwave-theme-media/<filename>` | Reads and returns background image/video bytes (512MB cap).                                         |
+| `POST /synthwave-theme-config/remove`   | Removes the dynamic background record, or removes a given image from the image list, and writes the config back. |
+| `POST /synthwave-theme-config/video-options` | Sets the dynamic background's autoplay policy and cache duration (`cacheDays`).                 |
+| `GET /synthwave-theme-media/<filename>` | Reads and returns background image/dynamic background bytes (512MB cap, with `Cache-Control` by cache duration). |
 
 ## ❓ FAQ
 
 - **Background media doesn't show**: make sure `config.dsh-theme-synthwave.jsonc` is in the current profile directory, the media path resolves, and you have hard-refreshed the page. See [`config.dsh-theme-synthwave.example.jsonc`](./config.dsh-theme-synthwave.example.jsonc) for parameter details.
 - **Video has no sound**: background video is muted by default, which is expected under browser autoplay policy; see the `video.muted` comment in `config.dsh-theme-synthwave.example.jsonc`.
+- **Dynamic background doesn't autoplay on mobile**: this is intentional to save data (see the "Mobile autoplay note" above). Tap "Load dynamic background" to play it; it will autoplay automatically once cached locally.
+- **How to clear cached dynamic backgrounds**: click "Clear all cached dynamic backgrounds" under "Dynamic background options" in the config card; it deletes the local browser cache and reports the count and total size released.
 
 ## 📁 Project structure
 

@@ -1,6 +1,6 @@
 {
   "name": "@1mlightyears/dsh-theme-synthwave",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "description": "DSH Synthwave theme plugin: neon glow hover/focus, translucent panels over image/video background, configurable blur, fontScale root font-size.",
   "type": "module",
   "main": "lib/index.js",

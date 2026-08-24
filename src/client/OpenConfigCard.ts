@@ -3,6 +3,7 @@
 import { createElement, useEffect, useRef, useState } from 'react'
 import { IconChevronDownOutline14 } from '@deepseek-ai/dsh-client-ui-primitives'
 import css from './OpenConfigCard.module.css'
+import { clearCachedVideos, formatBytes } from './videoCache.ts'
 
 type Kind = 'video' | 'image'
 
@@ -49,6 +50,12 @@ export function OpenConfigCard() {
   const [uploading, setUploading] = useState(false)
   const [progress, setProgress] = useState(0)
 
+  // 动态背景选项：自动播放策略 + 浏览器缓存天数 + 清理缓存状态。
+  const [autoplay, setAutoplay] = useState('never')
+  const [cacheDays, setCacheDays] = useState('30')
+  const [savingOptions, setSavingOptions] = useState(false)
+  const [clearing, setClearing] = useState(false)
+
   const imageInput = useRef<HTMLInputElement | null>(null)
   const videoInput = useRef<HTMLInputElement | null>(null)
 
@@ -70,6 +77,12 @@ export function OpenConfigCard() {
           setVideoPath(typeof data.sources.video === 'string' ? data.sources.video : '')
           setImagePaths(Array.isArray(data.sources.images) ? data.sources.images.filter((p: any) => typeof p === 'string') : [])
         }
+        // 动态背景选项：优先读 background.video（有视频时存在），否则读 background 级默认。
+        const v = data && data.background && data.background.video
+        const ap = (v && typeof v.autoplay === 'string') ? v.autoplay : (data && data.background && data.background.videoAutoplay)
+        const cd = (v && typeof v.cacheDays === 'number') ? v.cacheDays : (data && data.background && data.background.videoCacheDays)
+        if (typeof ap === 'string') setAutoplay(ap)
+        if (typeof cd === 'number') setCacheDays(String(cd))
       })
       .catch(() => {})
   }
@@ -130,6 +143,39 @@ export function OpenConfigCard() {
     setHint('已取消未保存的修改')
   }
 
+  /** 保存动态背景选项（自动播放策略 / 缓存天数）到宿主端配置。 */
+  const saveVideoOptions = () => {
+    if (savingOptions) return
+    log('保存动态背景选项：autoplay=' + autoplay + ', cacheDays=' + cacheDays)
+    setSavingOptions(true)
+    setHint('正在保存动态背景选项…')
+    const payload: any = {}
+    if (autoplay === 'always' || autoplay === 'wifi-only' || autoplay === 'never') payload.autoplay = autoplay
+    const cd = parseInt(cacheDays, 10)
+    if (Number.isFinite(cd) && cd >= 0) payload.cacheDays = cd
+    jsonPost('/synthwave-theme-config/video-options', payload)
+      .then((result) => {
+        if (result && result.ok) { setHint('已保存动态背景选项'); refresh() }
+        else setHint('保存失败：' + String((result && result.error) || '未知错误'))
+      })
+      .catch(() => setHint('保存失败'))
+      .finally(() => setSavingOptions(false))
+  }
+
+  /** 清理所有缓存动态背景：枚举并删除 Cache Storage 字节 + 清空 localStorage 元数据。 */
+  const clearVideoCache = () => {
+    if (clearing) return
+    log('清理所有缓存动态背景')
+    setClearing(true)
+    setHint('正在清理缓存动态背景…')
+    void clearCachedVideos()
+      .then(({ count, totalBytes }) => {
+        setHint('已清理 ' + count + ' 个缓存动态背景，共释放 ' + formatBytes(totalBytes))
+      })
+      .catch(() => setHint('清理缓存失败'))
+      .finally(() => setClearing(false))
+  }
+
   /** 把输入的 URL / 裸文件名应用到对应媒体源（video 或 image）。 */
   const applySource = () => {
     const value = sourceValue.trim()
@@ -144,15 +190,15 @@ export function OpenConfigCard() {
       .catch(() => setHint('应用失败'))
   }
 
-  /** 移除视频记录（清空 video.path），成功后刷新配置与媒体列表。 */
+  /** 移除动态背景记录（清空 video.path），成功后刷新配置与媒体列表。 */
   const removeVideo = () => {
     if (removing) return
-    log('移除视频记录')
+    log('移除动态背景记录')
     setRemoving(true)
-    setHint('正在移除视频…')
+    setHint('正在移除动态背景…')
     jsonPost('/synthwave-theme-config/remove', { kind: 'video', value: '' })
       .then((result) => {
-        if (result && result.ok) { setHint('已移除视频，硬刷新页面生效'); refresh() }
+        if (result && result.ok) { setHint('已移除动态背景，硬刷新页面生效'); refresh() }
         else setHint('移除失败：' + String((result && result.error) || '未知错误'))
       })
       .catch(() => setHint('移除失败'))
@@ -236,7 +282,7 @@ export function OpenConfigCard() {
                 videoPath === ''
                   ? null
                   : createElement('div', { className: css.mediaRow, key: 'video' },
-                      createElement('span', { className: css.mediaKind }, '视频'),
+                      createElement('span', { className: css.mediaKind }, '动态背景'),
                       createElement('span', { className: css.mediaName }, videoPath),
                       createElement('button', { className: css.buttonDanger, onClick: removeVideo, disabled: removing }, '移除'),
                     ),
@@ -251,7 +297,7 @@ export function OpenConfigCard() {
           createElement('div', { className: css.sectionTitle }, '选择背景媒体'),
           createElement('div', { className: css.actions },
             createElement('button', { className: css.button, onClick: () => imageInput.current && imageInput.current.click(), disabled: uploading }, '选择图片'),
-            createElement('button', { className: css.button, onClick: () => videoInput.current && videoInput.current.click(), disabled: uploading }, '选择视频'),
+            createElement('button', { className: css.button, onClick: () => videoInput.current && videoInput.current.click(), disabled: uploading }, '选择动态背景'),
           ),
           createElement('input', { ref: imageInput, type: 'file', accept: 'image/*', style: { display: 'none' }, onChange: onFileChange('image') }),
           createElement('input', { ref: videoInput, type: 'file', accept: 'video/*', style: { display: 'none' }, onChange: onFileChange('video') }),
@@ -265,11 +311,35 @@ export function OpenConfigCard() {
             : null,
           createElement('div', { className: css.sourceRow },
             createElement('select', { className: css.select, value: sourceKind, onChange: (e: any) => setSourceKind(e.target.value) },
-              createElement('option', { value: 'video' }, '视频'),
+              createElement('option', { value: 'video' }, '动态背景'),
               createElement('option', { value: 'image' }, '图片'),
             ),
             createElement('input', { className: css.input, value: sourceValue, placeholder: 'http(s) URL 或裸文件名', onChange: (e: any) => setSourceValue(e.target.value) }),
             createElement('button', { className: css.button, onClick: applySource }, '应用'),
+          ),
+          createElement('div', { className: css.sectionTitle }, '动态背景选项'),
+          createElement('div', { className: css.sourceRow },
+            createElement('span', { className: css.optionLabel }, '自动播放'),
+            createElement('select', { className: css.select, value: autoplay, onChange: (e: any) => setAutoplay(e.target.value) },
+              createElement('option', { value: 'never' }, '从不（默认）'),
+              createElement('option', { value: 'wifi-only' }, '仅 WiFi'),
+              createElement('option', { value: 'always' }, '始终'),
+            ),
+          ),
+          createElement('div', { className: css.sourceRow },
+            createElement('span', { className: css.optionLabel }, '缓存时长'),
+            createElement('select', { className: css.select, value: cacheDays, onChange: (e: any) => setCacheDays(e.target.value) },
+              createElement('option', { value: '0' }, '不缓存'),
+              createElement('option', { value: '1' }, '1 天'),
+              createElement('option', { value: '3' }, '3 天'),
+              createElement('option', { value: '7' }, '7 天'),
+              createElement('option', { value: '15' }, '15 天'),
+              createElement('option', { value: '30' }, '30 天'),
+            ),
+          ),
+          createElement('div', { className: css.actions },
+            createElement('button', { className: css.button, onClick: saveVideoOptions, disabled: savingOptions }, savingOptions ? '保存中…' : '保存选项'),
+            createElement('button', { className: css.button, onClick: clearVideoCache, disabled: clearing }, clearing ? '清理中…' : '清理所有缓存动态背景'),
           ),
           createElement('div', { className: css.editorHeader },
             createElement('span', { className: css.sectionTitle }, '配置文件（JSONC）'),

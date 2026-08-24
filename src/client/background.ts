@@ -2,18 +2,83 @@
 // 三种背景实现拆分为 playVideo / imageMerrygo / defaultBackground 三个函数，便于解耦与后续单独维护。
 
 import { hueShift } from './color.ts'
+import { formatBytes, hasCachedVideo, obtainVideo, shouldAutoplay } from './videoCache.ts'
 
-/** 播放视频背景：插入自动播放、静音循环的 <video> 元素到背景层。 */
-function playVideo(bg: HTMLElement, video: any, blurFilter: string): void {
-  // 有视频：插入自动播放、静音循环的 <video>。
+/**
+ * 把视频真正播放起来：优先复用本地缓存字节（objectUrl），否则触发网络下载。
+ * @param forceMuted 自动播放路径必须静音（浏览器策略）；用户点击路径沿用配置的 muted。
+ * 返回一个 Promise，resolve 表示已成功开始播放；reject 表示失败。
+ */
+async function startPlayback(v: HTMLVideoElement, url: string, forceMuted: boolean): Promise<boolean> {
+  try {
+    const got = await obtainVideo(url)
+    if (got && got.objectUrl) {
+      v.src = got.objectUrl
+    } else {
+      // 获取失败回退：直接交给浏览器用原 URL 加载（依赖 HTTP 缓存）。
+      v.src = url
+    }
+    if (forceMuted) v.muted = true    // 自动/后台播放必须静音，否则移动端会拒绝。
+    const p = v.play()
+    if (p && typeof p.catch === 'function') await p
+    return true
+  } catch { return false }
+}
+
+/** 创建一个悬浮的“加载动态背景”按钮（pointer-events:auto，不会被背景层吞掉点击）。 */
+function buildPlayButton(v: HTMLVideoElement, video: any, disposers: Array<() => void>): HTMLButtonElement {
+  // 大小已知则标注字节数；远程 URL 拿不到大小则明确标注“大小未知”。
+  const sizeLabel = (typeof video.size === 'number' && Number.isFinite(video.size)) ? formatBytes(video.size) : '大小未知'
+  const btn = document.createElement('button')
+  btn.type = 'button'
+  btn.textContent = '加载动态背景（' + sizeLabel + '）'
+  btn.setAttribute('data-synthwave-play', '')
+  Object.assign(btn.style, {
+    position: 'fixed', right: '16px', bottom: '16px', zIndex: '2147483000',
+    padding: '10px 18px', borderRadius: '999px', cursor: 'pointer',
+    border: '1px solid #ff2a6d', background: 'rgba(20, 5, 40, 0.72)',
+    color: '#f4f0ff', font: 'inherit', fontSize: '13px', lineHeight: '1.4',
+    pointerEvents: 'auto', backdropFilter: 'blur(6px)',
+    boxShadow: '0 4px 18px rgba(255, 42, 109, 0.35)',
+  })
+  btn.addEventListener('click', () => {
+    btn.disabled = true
+    btn.textContent = '加载中…'
+    void startPlayback(v, video.url, false).then((ok) => {
+      if (ok) { btn.remove() } else { btn.disabled = false; btn.textContent = '加载动态背景（' + sizeLabel + '）· 失败，重试' }
+    })
+  })
+  document.body.appendChild(btn)
+  disposers.push(() => { try { btn.remove() } catch { /* ignore */ } })
+  return btn
+}
+
+/** 播放视频背景：按“流量决策”决定是否自动播放，否则显示可点击的加载按钮。 */
+function playVideo(bg: HTMLElement, video: any, blurFilter: string, disposers: Array<() => void>): void {
   const v = document.createElement('video')
-  v.autoplay = true
-  v.muted = video.muted !== false
   v.loop = video.loop !== false
+  v.muted = video.muted !== false   // 尊重配置；自动播放路径会在 startPlayback 内强制静音。
   v.setAttribute('playsinline', '')
-  v.src = video.url
-  Object.assign(v.style, { position: 'absolute', inset: '0', width: '100%', height: '100%', objectFit: video.objectFit || 'cover', background: '#000', filter: blurFilter })
+  Object.assign(v.style, { position: 'absolute', inset: '0', width: '100%', height: '100%', objectFit: video.objectFit || 'cover', background: '#000', filter: blurFilter, pointerEvents: 'none' })
   bg.appendChild(v)
+
+  // 决定是否自动播放：本机已有缓存则始终自动播放，否则按 autoplay 策略（移动端默认 never）。
+  const autoplay = typeof video.autoplay === 'string' ? video.autoplay : 'never'
+  void (async () => {
+    let shouldAuto = false
+    try {
+      const cached = await hasCachedVideo(video.url)
+      shouldAuto = shouldAutoplay(autoplay, cached)
+    } catch { shouldAuto = false }
+
+    if (shouldAuto) {
+      // 尝试自动播放：成功则无需按钮；失败（如浏览器策略）则回退显示按钮。
+      const ok = await startPlayback(v, video.url, true)
+      if (!ok) buildPlayButton(v, video, disposers)
+    } else {
+      buildPlayButton(v, video, disposers)
+    }
+  })()
 }
 
 /** 轮播图片背景：插入多张 <img> 做淡入淡出切换；多张时启动定时轮播并把清理函数写入 disposers。 */
@@ -101,7 +166,7 @@ export function injectBackground(cfg: any): () => void {
 
   // 按配置优先级选择背景实现：视频 > 多图轮播 > 默认气泡。
   if (b.video) {
-    playVideo(bg, b.video, blurFilter)
+    playVideo(bg, b.video, blurFilter, disposers)
   } else if (b.images && b.images.length) {
     imageMerrygo(bg, b, blurFilter, disposers)
   } else {

@@ -45,7 +45,14 @@
       "path": "background.mp4", // 视频：裸文件名（→ dsh-theme-synthwave/video/）或 http(s) URL；留空=禁用
       "loop": true,          // 循环播放
       "muted": true,          // 背景视频自动播放必须静音；false 可能被浏览器阻止出声
-      "objectFit": "cover"    // cover | contain | fill
+      "objectFit": "cover",   // cover | contain | fill
+      // 动态背景自动播放策略：always=总是自动播放；wifi-only=仅 WiFi 下自动播放；
+      // never=从不自动播放（移动端默认）。无论取何值，本机已有缓存的动态背景
+      // 仍会自动播放（不再消耗流量）。
+      "autoplay": "never",
+      // 动态背景浏览器缓存天数（Cache-Control max-age）：
+      // 0=不缓存，其余为 1/3/7/15/30 天。
+      "cacheDays": 30
     },
 
     "images": {

@@ -35,7 +35,14 @@ export const DEFAULT_CONFIG_JSONC = `{
       "path": "",
       "loop": true,
       "muted": true,
-      "objectFit": "cover"
+      "objectFit": "cover",
+      // 自动播放策略：always=总是自动播放；wifi-only=仅 WiFi 自动播放；
+      // never=从不自动播放（移动端默认）。无论取何值，本机已有缓存的动态背景
+      // 仍会自动播放（不再消耗流量）。
+      "autoplay": "never",
+      // 动态背景浏览器缓存天数（用于 Cache-Control max-age）：
+      // 0=不缓存，其余为 1/3/7/15/30 天。
+      "cacheDays": 30
     },
     "images": {
       "paths": [],
@@ -55,7 +62,7 @@ export const DEFAULTS = {
   },
   background: {
     baseAlpha: 0.5, blur: 2, defaultEffect: 1,
-    video: { path: '', loop: true, muted: true, objectFit: 'cover' },
+    video: { path: '', loop: true, muted: true, objectFit: 'cover', autoplay: 'never', cacheDays: 30 },
     images: { paths: [], alpha: 0.85, intervalMs: 8000, order: 'sequential' },
   },
   fontScale: 1.06,

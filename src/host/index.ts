@@ -5,7 +5,7 @@ import { existsSync } from 'node:fs'
 import { mkdir, readFile, unlink, writeFile } from 'node:fs/promises'
 import { dirname, join } from 'node:path'
 
-import { parseJsonc, applyConfigEdit, applyConfigRemove, extractSources } from './jsonc.ts'
+import { parseJsonc, applyConfigEdit, applyConfigRemove, applyConfigSetScalar, extractSources } from './jsonc.ts'
 import {
   basename,
   collectReferencedBareNames,
@@ -97,6 +97,15 @@ export function apply(ctx: any): void {
       return { cfg, raw }
     }
 
+    /** 读取动态背景浏览器缓存天数（0=不缓存，默认 30 天），供媒体响应头 Cache-Control 使用。 */
+    async function readCacheDays(): Promise<number> {
+      try {
+        const { cfg } = await readConfig()
+        const d = cfg.background.video.cacheDays
+        return typeof d === 'number' && isFinite(d) && d >= 0 ? Math.round(d) : 30
+      } catch { return 30 }
+    }
+
     /** 解析单个媒体引用：URL 原样返回，裸文件名解析到对应媒体目录。 */
     async function resolveMedia(kind: 'video' | 'image', p: string): Promise<any> {
       const s = String(p).trim()
@@ -109,27 +118,51 @@ export function apply(ctx: any): void {
     /** 把配置里的媒体引用注册到 nameToTarget，并生成浏览器可访问的 /synthwave-theme-media URL。 */
     async function registerMedia(cfg: any): Promise<{ video: any; images: string[] }> {
       nameToTarget.clear()
-      const resolveOne = async (kind: 'video' | 'image', p: string): Promise<string | null> => {
+      const resolveOne = async (kind: 'video' | 'image', p: string): Promise<{ url: string; size?: number; lastModified?: number } | string | null> => {
         const t = await resolveMedia(kind, p)
         if (t === null) return null
         if (typeof t === 'string') return t
         const name = sanitizeName(basename(fs.processPath(t)))
         const seg = KIND_DIR[kind]
         nameToTarget.set(seg + ':' + name, t)
-        return '/synthwave-theme-media/' + seg + '/' + encodeURIComponent(name)
+        const url = '/synthwave-theme-media/' + seg + '/' + encodeURIComponent(name)
+        // 本地文件可读取出精确字节数与修改时间（供前端流量决策/缓存元数据使用）。
+        try {
+          const info: any = await fs.stat(t)
+          const size = info && typeof info.size === 'number' ? info.size : (info && typeof info.bytes === 'number' ? info.bytes : undefined)
+          const mtimeMs =
+            (info && typeof info.mtimeMs === 'number') ? info.mtimeMs
+              : (info && typeof info.mtime === 'number') ? info.mtime
+                : (info && typeof info.mtimeNs === 'bigint') ? Number(info.mtimeNs / 1000000n)
+                  : (info && typeof info.mtimeNs === 'number') ? Math.round(info.mtimeNs / 1e6)
+                    : (info && typeof info.lastModified === 'number') ? info.lastModified
+                      : undefined
+          return { url, size, lastModified: mtimeMs }
+        } catch { /* stat 失败时仅返回 URL */ }
+        return url
       }
+
+      /** 把 resolveOne 的结果规整为 { url, size?, lastModified? } 描述。 */
+      const norm = (r: string | { url: string; size?: number; lastModified?: number } | null): { url: string; size?: number; lastModified?: number } | null =>
+        typeof r === 'string' ? { url: r } : r
 
       // 视频：解析 path 字段，成功则组装视频播放配置。
       let video: any = null
       const vpath = cfg.background.video.path
       if (vpath) {
-        const url = await resolveOne('video', vpath)
-        if (url) {
+        const r = norm(await resolveOne('video', vpath))
+        if (r && r.url) {
           video = {
-            url,
+            url: r.url,
             loop: cfg.background.video.loop !== false,
             muted: cfg.background.video.muted !== false,
             objectFit: cfg.background.video.objectFit || 'cover',
+            // 自动播放策略（always|wifi-only|never）与缓存天数（0=不缓存）。
+            autoplay: (cfg.background.video.autoplay === 'always' || cfg.background.video.autoplay === 'wifi-only' || cfg.background.video.autoplay === 'never') ? cfg.background.video.autoplay : 'never',
+            cacheDays: typeof cfg.background.video.cacheDays === 'number' ? cfg.background.video.cacheDays : 30,
+            // 视频大小（字节）与磁盘修改时间；远程 URL 为 undefined（前端标注未知）。
+            size: typeof r.size === 'number' ? r.size : undefined,
+            lastModified: typeof r.lastModified === 'number' ? r.lastModified : undefined,
           }
         }
       }
@@ -137,8 +170,8 @@ export function apply(ctx: any): void {
       // 图片：由于可能有多张，逐一解析 path 并收集可用 URL。
       const images: string[] = []
       for (const p of (cfg.background.images.paths || [])) {
-        const url = await resolveOne('image', p)
-        if (url) images.push(url)
+        const r = norm(await resolveOne('image', p))
+        if (r && r.url) images.push(r.url)
       }
 
       return { video, images }
@@ -156,6 +189,9 @@ export function apply(ctx: any): void {
         background: {
           video,
           images,
+          // 动态背景自动播放策略与浏览器缓存天数（透传给前端用于流量决策）。
+          videoAutoplay: (cfg.background.video.autoplay === 'always' || cfg.background.video.autoplay === 'wifi-only' || cfg.background.video.autoplay === 'never') ? cfg.background.video.autoplay : 'never',
+          videoCacheDays: typeof cfg.background.video.cacheDays === 'number' ? cfg.background.video.cacheDays : 30,
           imagesAlpha: typeof cfg.background.images.alpha === 'number' ? cfg.background.images.alpha : 0.85,
           slideshow: {
             intervalMs: cfg.background.images.intervalMs || 8000,
@@ -206,9 +242,12 @@ export function apply(ctx: any): void {
           // 未变化的媒体直接回 304，避免大文件重复下载。
           const info = await fs.stat(target)
           const etag = info ? '"' + String(info.version) + '"' : null
+          // 缓存策略：读取 background.video.cacheDays（0=不缓存，否则为 N 天）。
+          const cacheDays = await readCacheDays()
+          const cacheControl = cacheDays > 0 ? ('public, max-age=' + (cacheDays * 86400)) : 'no-store'
           const inm = req.headers && req.headers['if-none-match']
           if (etag !== null && typeof inm === 'string' && inm === etag) {
-            res.writeHead(304, { ETag: etag, 'Cache-Control': 'no-cache' })
+            res.writeHead(304, { ETag: etag, 'Cache-Control': cacheControl })
             res.end()
             return
           }
@@ -216,7 +255,7 @@ export function apply(ctx: any): void {
           const headers: Record<string, string> = {
             'Content-Type': mimeOf(name),
             'Content-Length': String(bytes.length),
-            'Cache-Control': 'no-cache',
+            'Cache-Control': cacheControl,
           }
           if (etag !== null) headers.ETag = etag
           res.writeHead(200, headers)
@@ -372,6 +411,52 @@ export function apply(ctx: any): void {
       },
     })
     c.effect(() => unregisterSetSource)
+
+    // 设置动态背景选项（autoplay 策略 / 缓存天数 cacheDays）。
+    const unregisterSetVideoOptions = webServer.register({
+      kind: 'prefix',
+      path: '/synthwave-theme-config/video-options',
+      handler: async (req: any, res: any) => {
+        log('交互：设置动态背景选项')
+        try {
+          const body = await readJsonBody(req)
+          const autoplay = body && (body.autoplay === 'always' || body.autoplay === 'wifi-only' || body.autoplay === 'never') ? body.autoplay : null
+          const cacheDays = body && typeof body.cacheDays === 'number' && isFinite(body.cacheDays) && body.cacheDays >= 0 ? Math.round(body.cacheDays) : null
+          if (autoplay === null && cacheDays === null) {
+            res.writeHead(400, { 'Content-Type': 'application/json' })
+            res.end(JSON.stringify({ ok: false, error: '参数无效：需要 autoplay（always|wifi-only|never）或 cacheDays（非负整数）' }))
+            return
+          }
+          const file = await ensureConfigFile()
+          if (file === null) {
+            res.writeHead(500, { 'Content-Type': 'application/json' })
+            res.end(JSON.stringify({ ok: false, error: 'profile config path unavailable' }))
+            return
+          }
+          let raw = await readFile(file, 'utf8')
+          const applyOne = (prop: string, val: string | number): boolean => {
+            const next = applyConfigSetScalar(raw, 'video', prop, val)
+            if (next !== null) { raw = next; return true }
+            return false
+          }
+          const applied: string[] = []
+          if (autoplay !== null && applyOne('autoplay', autoplay)) applied.push('autoplay')
+          if (cacheDays !== null && applyOne('cacheDays', cacheDays)) applied.push('cacheDays')
+          if (applied.length === 0) {
+            res.writeHead(500, { 'Content-Type': 'application/json' })
+            res.end(JSON.stringify({ ok: false, error: '配置写入失败：未找到 background.video 对象' }))
+            return
+          }
+          const next = raw
+          await writeFile(file, next, 'utf8')
+          res.writeHead(200, { 'Content-Type': 'application/json' })
+          res.end(JSON.stringify({ ok: true, path: file, applied }))
+        } catch (e) {
+          try { res.writeHead(500, { 'Content-Type': 'application/json' }); res.end(JSON.stringify({ ok: false, error: String((e as Error)?.message || e) })) } catch (e2) { /* ignore */ }
+        }
+      },
+    })
+    c.effect(() => unregisterSetVideoOptions)
 
     // 移除视频/图片记录。
     const unregisterRemove = webServer.register({

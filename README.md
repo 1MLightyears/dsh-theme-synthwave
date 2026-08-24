@@ -69,7 +69,9 @@
 
 插件会在当前 profile 目录（通常为 `$DSH_HOME/profiles/<profile>/`）查找 `config.dsh-theme-synthwave.jsonc`；不存在时自动用内置默认值创建一份。[`config.dsh-theme-synthwave.example.jsonc`](./config.dsh-theme-synthwave.example.jsonc) 是带逐项注释的参考模板，可直接照注释修改。
 
-在「DeepSeek Harness: 合成波风格主题」卡片中可直接完成常用操作：选择/上传图片或视频、从「当前背景媒体」列表移除视频或单张图片、通过 URL / 裸文件名快速应用媒体源、以及编辑配置文件原文（「保存」写入，「取消」撤销未保存修改）。若配置文件解析失败，插件会临时套用默认配置且**不改动原文件**，并在界面提示你删除该文件让其自动重建默认配置，或参考示例文件修复。
+在「DeepSeek Harness: 合成波风格主题」卡片中可直接完成常用操作：选择/上传图片或动态背景、从「当前背景媒体」列表移除动态背景或单张图片、通过 URL / 裸文件名快速应用媒体源、设置动态背景的自动播放策略与缓存时长、一键清理所有已缓存的动态背景，以及编辑配置文件原文（「保存」写入，「取消」撤销未保存修改）。若配置文件解析失败，插件会临时套用默认配置且**不改动原文件**，并在界面提示你删除该文件让其自动重建默认配置，或参考示例文件修复。
+
+> **移动端自动播放说明**：动态背景较大，为节省流量，移动端默认**不自动播放**（`background.video.autoplay` 默认为 `never`）。只要本机已缓存该动态背景（Cache Storage 命中），就会自动播放、不再消耗流量；否则页面会显示一个「加载动态背景」按钮（按需标注文件大小，远程 URL 大小未知），点击后才下载并播放。
 
 一个不带注释的精简示例：
 
@@ -93,7 +95,9 @@
       "path": "background.mp4",
       "loop": true,
       "muted": true,
-      "objectFit": "cover"
+      "objectFit": "cover",
+      "autoplay": "never",
+      "cacheDays": 30
     },
     "images": {
       "paths": ["background.jpg"],
@@ -113,13 +117,16 @@
 | --------------------------------------- | ------------------------------------------------------------ |
 | `GET /synthwave-theme-config`         | 返回解析后的 JSON 配置（含`configPath`），供浏览器端应用。 |
 | `POST /synthwave-theme-config/open`   | 使用系统默认方式打开当前 profile 的配置文件。                |
-| `POST /synthwave-theme-config/remove` | 移除视频记录，或从图片列表中移除指定图片，并写回配置。       |
-| `GET /synthwave-theme-media/<文件名>` | 读取并返回背景图片/视频字节（上限 512MB）。                  |
+| `POST /synthwave-theme-config/remove` | 移除动态背景记录，或从图片列表中移除指定图片，并写回配置。       |
+| `POST /synthwave-theme-config/video-options` | 设置动态背景的自动播放策略（autoplay）与缓存天数（cacheDays）。 |
+| `GET /synthwave-theme-media/<文件名>` | 读取并返回背景图片/动态背景字节（上限 512MB，按缓存天数带 `Cache-Control`）。 |
 
 ## ❓ 常见问题
 
 - **背景媒体没有显示**：确认 `config.dsh-theme-synthwave.jsonc` 位于当前 profile 目录、媒体路径可解析，并已硬刷新页面。相关参数说明见 [`config.dsh-theme-synthwave.example.jsonc`](./config.dsh-theme-synthwave.example.jsonc)。
 - **视频没有声音**：背景视频默认静音，这是浏览器自动播放策略的预期行为；详见 `config.dsh-theme-synthwave.example.jsonc` 中的 `video.muted` 注释。
+- **移动端动态背景不自动播放**：这是为节省流量的刻意设计（见上文的“移动端自动播放说明”）。点按「加载动态背景」按钮即可播放；本机已有缓存时会自动播放。
+- **如何清理缓存的动态背景**：在配置卡片的「动态背景选项」中点击「清理所有缓存动态背景」，会删除浏览器本地的动态背景缓存并提示已清理的数量与总大小。
 
 ## 📁 项目结构
 
