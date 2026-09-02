@@ -3,14 +3,13 @@
 import { spawn } from 'node:child_process'
 import { fileURLToPath } from 'node:url'
 
-/** 从 Cordis 的 baseUrl（指向 profile 配置目录的 file URL）解析出 profile 目录路径。 */
+/** 从根上下文的 baseUrl 解析出 profile 目录路径。唯一真实来源：boot() 写入根上下文的
+ *  file URL（pathToFileURL(配置目录).href + '/'），因此只处理 file URL；其余输入一律返回 null。 */
 export function profileDirFromBaseUrl(baseUrl: unknown): string | null {
   if (typeof baseUrl !== 'string' || baseUrl === '') return null
   try {
-    // Windows 盘符 / POSIX 绝对路径 / UNC 路径直接使用。
-    if (/^[a-zA-Z]:[\\/]/.test(baseUrl) || baseUrl.startsWith('/') || baseUrl.startsWith('\\\\')) return baseUrl
     return fileURLToPath(baseUrl.endsWith('/') ? baseUrl.slice(0, -1) : baseUrl)
-  } catch { /* 不是 file URL，忽略 */ }
+  } catch { /* 不是 file URL（如 http URL），忽略 */ }
   return null
 }
 

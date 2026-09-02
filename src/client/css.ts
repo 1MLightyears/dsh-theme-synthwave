@@ -28,8 +28,9 @@ export function buildTokens(baseAlpha: number): Record<string, { light: string; 
 /** 生成霓虹 text-shadow 的 CSS 规则；发光关闭时返回空串。 */
 export function buildGlowCss(g: any): string {
   if (!g || g.enabled === false) return ''
-  const baseColors = (Array.isArray(g.colors) && g.colors.length ? g.colors : ['#ff2a6d']) as string[]
-  const hoverColors = (Array.isArray(g.hoverColors) && g.hoverColors.length ? g.hoverColors : ['#05d9e8']) as string[]
+  // 空数组 = 用户显式关闭该类阴影，按"无阴影"处理，不再静默替换回默认色。
+  const baseColors = (Array.isArray(g.colors) ? g.colors : ['#ff2a6d']) as string[]
+  const hoverColors = (Array.isArray(g.hoverColors) ? g.hoverColors : ['#05d9e8']) as string[]
   const alpha = typeof g.alpha === 'number' ? g.alpha : 0.6
   const hoverAlpha = typeof g.hoverAlpha === 'number' ? g.hoverAlpha : 0.85
   const blurEm = typeof g.blurEm === 'number' ? g.blurEm : 0.30
@@ -51,8 +52,15 @@ export function buildGlowCss(g: any): string {
       + selFocus + ' { outline: none !important; border-color: transparent !important; box-shadow: none !important; }'
   }
 
-  return '\n' + selAll + ' {\n  transition: text-shadow .15s ease, background-color .15s ease;\n  text-shadow: ' + baseShadow + ';\n}\n'
-    + selHoverFocus + ' { text-shadow: ' + hoverShadow + '; }\n' + chrome
+  // 哪类颜色数组为空就不输出对应规则（空的 text-shadow 列表会是非法 CSS）。
+  let out = ''
+  if (baseColors.length > 0) {
+    out += '\n' + selAll + ' {\n  transition: text-shadow .15s ease, background-color .15s ease;\n  text-shadow: ' + baseShadow + ';\n}\n'
+  }
+  if (hoverColors.length > 0) {
+    out += selHoverFocus + ' { text-shadow: ' + hoverShadow + '; }\n'
+  }
+  return out + chrome
 }
 
 /** 生成氛围叠加层 CSS：扫描线、暗角、呼吸光晕，以及气泡动画的关键帧。 */

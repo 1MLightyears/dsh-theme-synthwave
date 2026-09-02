@@ -63,15 +63,15 @@ export function OpenConfigCard() {
   const refresh = () => {
     log('刷新配置原文与媒体记录')
     fetch('/synthwave-theme-config/raw')
-      .then((res) => res.json())
+      .then((res) => { if (!res.ok) throw new Error('HTTP ' + res.status); return res.json() })
       .then((data) => {
         if (data && typeof data.path === 'string') setPath(data.path)
         if (data && typeof data.raw === 'string') { setRaw(data.raw); setSavedRaw(data.raw) }
         if (data && typeof data.parseError === 'boolean') setParseError(data.parseError)
       })
-      .catch(() => {})
+      .catch(() => setHint('配置原文读取失败（宿主端异常？）'))
     fetch('/synthwave-theme-config')
-      .then((res) => res.json())
+      .then((res) => { if (!res.ok) throw new Error('HTTP ' + res.status); return res.json() })
       .then((data) => {
         if (data && data.sources) {
           setVideoPath(typeof data.sources.video === 'string' ? data.sources.video : '')
@@ -83,8 +83,12 @@ export function OpenConfigCard() {
         const cd = (v && typeof v.cacheDays === 'number') ? v.cacheDays : (data && data.background && data.background.videoCacheDays)
         if (typeof ap === 'string') setAutoplay(ap)
         if (typeof cd === 'number') setCacheDays(String(cd))
+        // 宿主合并配置时回退过非法字段（configIssues）：如实提示，不静默。
+        if (data && Array.isArray(data.configIssues) && data.configIssues.length > 0) {
+          setHint('配置存在无效字段：' + data.configIssues.join('；'))
+        }
       })
-      .catch(() => {})
+      .catch(() => setHint('配置读取失败（宿主端异常？）'))
   }
 
   // 卡片挂载时先拉取一次配置。

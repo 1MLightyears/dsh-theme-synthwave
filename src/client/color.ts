@@ -11,6 +11,8 @@ export function hexRgba(color: string, alpha: number): string {
       const r = parseInt(h.slice(1, 3), 16)
       const g = parseInt(h.slice(3, 5), 16)
       const b = parseInt(h.slice(5, 7), 16)
+      // 非法 hex 字符（如 #gggggg）会得到 NaN：原样返回，避免产出 rgba(NaN,…) 这种整条失效的 CSS。
+      if (Number.isNaN(r) || Number.isNaN(g) || Number.isNaN(b)) return color
       return 'rgba(' + r + ', ' + g + ', ' + b + ', ' + alpha + ')'
     }
   }
@@ -29,6 +31,8 @@ export function hueShift(color: string, deg: number): string {
       const r = parseInt(h.slice(1, 3), 16) / 255
       const g = parseInt(h.slice(3, 5), 16) / 255
       const b = parseInt(h.slice(5, 7), 16) / 255
+      // 非法 hex 字符（NaN）：原样返回，不进入 HSL 计算产出 rgb(NaN,…)。
+      if (Number.isNaN(r) || Number.isNaN(g) || Number.isNaN(b)) return c
       // Step 2. 转 HSL，计算色相 hh、饱和度 s、亮度 l。
       const max = Math.max(r, g, b)
       const min = Math.min(r, g, b)
@@ -74,7 +78,10 @@ export function glowColor(color: string, alpha: number): string {
       const r = parseInt(h.slice(1, 3), 16)
       const g = parseInt(h.slice(3, 5), 16)
       const b = parseInt(h.slice(5, 7), 16)
-      return 'rgba(' + r + ', ' + g + ', ' + b + ', ' + alpha + ')'
+      // 非法 hex 字符（NaN）不产出 rgba(NaN,…)，落入下方 color-mix 分支交给浏览器处理。
+      if (!Number.isNaN(r) && !Number.isNaN(g) && !Number.isNaN(b)) {
+        return 'rgba(' + r + ', ' + g + ', ' + b + ', ' + alpha + ')'
+      }
     }
   }
   return 'color-mix(in srgb, ' + c + ' ' + Math.round(alpha * 100) + '%, transparent)'

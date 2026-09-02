@@ -34,12 +34,26 @@ export function apply(ctx: any): void {
       let disposed = false
       const disposers: Array<() => void> = []
       void (async () => {
-        let cfg: any = { textGlow: null, background: { video: null, images: [], slideshow: {}, baseAlpha: 0.5 }, fontScale: 1 }
+        // 内置默认配置：与宿主 /synthwave-theme-config 的响应同构（fetch 失败/宿主 5xx 时的最终兜底）。
+        let cfg: any = {
+          textGlow: null,
+          background: {
+            video: null, images: [],
+            slideshow: { intervalMs: 8000, order: 'sequential' },
+            baseAlpha: 0.5, blur: 2, defaultEffect: 1, imagesAlpha: 0.85,
+          },
+          fontScale: 1,
+        }
         try {
           log('拉取主题配置')
           const res = await fetch('/synthwave-theme-config')
+          // 宿主 5xx（配置读取失败的降级响应）不再当作正常配置吞掉。
+          if (!res.ok) throw new Error('HTTP ' + res.status)
           cfg = await res.json()
-        } catch (e) { /* 拉取失败则保留默认配置 */ }
+        } catch (e) {
+          // 非静默：至少留下一条可 grep 的失败日志。
+          log('拉取主题配置失败，使用内置默认配置：' + String((e as Error)?.message || e))
+        }
         if (disposed) return
 
         disposers.push(theme.overrideTokens('dsh-theme-synthwave', buildTokens(cfg.background.baseAlpha)))

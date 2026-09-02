@@ -25,9 +25,9 @@ export function formatBytes(n: number | undefined | null): string {
   return v.toFixed(digits) + ' ' + units[i]
 }
 
-/** 当前环境是否支持 Cache Storage（安全上下文 + API 存在）。 */
+/** 当前环境是否支持 Cache Storage（非安全上下文/旧浏览器没有该 API）。typeof 探测本身不会抛错。 */
 function cachesAvailable(): boolean {
-  try { return typeof caches !== 'undefined' && typeof caches.open === 'function' } catch { return false }
+  return typeof caches !== 'undefined' && typeof caches.open === 'function'
 }
 
 /** 读取 localStorage 中的缓存元数据映射。 */
@@ -50,7 +50,9 @@ function writeMeta(url: string, size?: number): void {
 /** 判断当前网络是否可视为“WiFi”（非蜂窝、未开启省流）。无法判断时保守返回 false。 */
 export function isWifi(): boolean {
   const nav: any = (navigator as any)
-  const conn = nav.connection || nav.mozConnection || nav.webkitConnection
+  // 仅标准化的 navigator.connection；mozConnection 已随 2018 年的 Firefox 移除、webkitConnection 从未存在，
+  // 两者命不中出现，删除。Firefox/Safari 无该 API 时由下方 !conn 分支保守返回 false。
+  const conn = nav.connection
   if (!conn) return false
   if (conn.saveData === true) return false
   const type = conn.type ?? conn.effectiveType

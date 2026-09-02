@@ -27,13 +27,77 @@ function log(message: string): void {
   console.log(LOG_PREFIX + ' ' + message)
 }
 
+/** 合法的自动播放策略取值。 */
+const AUTOPLAY_VALUES = ['always', 'wifi-only', 'never']
+
+/** 归一化 autoplay：非法值回退 'never'（默认策略），不静默放行垃圾值。 */
+function normalizeAutoplay(v: unknown): string {
+  return typeof v === 'string' && AUTOPLAY_VALUES.indexOf(v) !== -1 ? v : 'never'
+}
+
+/** 归一化 cacheDays：非有限非负数回退 30。 */
+function normalizeCacheDays(v: unknown): number {
+  return typeof v === 'number' && Number.isFinite(v) && v >= 0 ? Math.round(v) : 30
+}
+
+/** 轮播间隔下限：更小的值会被浏览器钳到 ~4ms，轮播变成狂闪。 */
+const MIN_INTERVAL_MS = 1000
+
+/** 归一化轮播间隔：非法回退 8000；过小钳制到下限并记入 issues（不静默）。 */
+function clampIntervalMs(v: unknown, issues: string[]): number {
+  if (typeof v !== 'number' || !Number.isFinite(v)) return 8000
+  const n = Math.round(v)
+  if (n < MIN_INTERVAL_MS) {
+    issues.push('"background.images.intervalMs" 小于 ' + MIN_INTERVAL_MS + 'ms，已钳制为 ' + MIN_INTERVAL_MS + 'ms')
+    return MIN_INTERVAL_MS
+  }
+  return n
+}
+
+/** 以 DEFAULTS 为基底合并用户配置；结构非法的字段回退默认值，并把每次回退记入 issues（不静默吞掉）。 */
+function mergeConfig(parsed: any, issues: string[]): any {
+  const objOk = parsed !== null && typeof parsed === 'object' && !Array.isArray(parsed)
+  if (!objOk) issues.push('配置顶层应为 JSON 对象，已整体回退默认值')
+  const p = objOk ? parsed : {}
+  const pBg = p.background === undefined ? {} : p.background
+  const bgOk = typeof pBg === 'object' && pBg !== null && !Array.isArray(pBg)
+  if (p.background !== undefined && !bgOk) issues.push('"background" 应为对象，已回退默认值')
+  const pVideo = bgOk && pBg.video !== undefined ? pBg.video : undefined
+  const videoOk = pVideo === undefined || (typeof pVideo === 'object' && pVideo !== null && !Array.isArray(pVideo))
+  if (!videoOk) issues.push('"background.video" 应为对象，已回退默认值')
+  const pImages = bgOk && pBg.images !== undefined ? pBg.images : undefined
+  const imagesOk = pImages === undefined || (typeof pImages === 'object' && pImages !== null && !Array.isArray(pImages))
+  if (!imagesOk) issues.push('"background.images" 应为对象，已回退默认值')
+  const pPaths = imagesOk && pImages && pImages.paths !== undefined ? pImages.paths : undefined
+  const pathsOk = Array.isArray(pPaths)
+  if (pPaths !== undefined && !pathsOk) issues.push('"background.images.paths" 应为字符串数组，已回退默认值')
+  const pGlow = p.textGlow === undefined ? {} : p.textGlow
+  const glowOk = typeof pGlow === 'object' && pGlow !== null && !Array.isArray(pGlow)
+  if (p.textGlow !== undefined && !glowOk) issues.push('"textGlow" 应为对象，已回退默认值')
+  return {
+    ...DEFAULTS, ...(objOk ? p : {}),
+    textGlow: { ...DEFAULTS.textGlow, ...(glowOk ? pGlow : {}) },
+    background: {
+      ...DEFAULTS.background, ...(bgOk ? pBg : {}),
+      video: { ...DEFAULTS.background.video, ...(videoOk && pVideo ? pVideo : {}) },
+      images: {
+        ...DEFAULTS.background.images, ...(imagesOk && pImages ? pImages : {}),
+        // paths 单独收口：字符串等非法类型会被 for..of 按字符迭代后静默消失，必须显式拦下。
+        paths: pathsOk ? pPaths : [...DEFAULTS.background.images.paths],
+      },
+    },
+  }
+}
+
 export function apply(ctx: any): void {
   ctx.inject(['webServer', 'fs'], (c: any) => {
     const fs = c.fs
     const webServer = c.webServer
 
     // Step 1. 先确认本地文件情况：profile 目录与配置文件路径。
-    const profileDir = profileDirFromBaseUrl(c.root?.baseUrl ?? ctx.root?.baseUrl ?? c.baseUrl ?? ctx.baseUrl)
+    // baseUrl 只在根上下文上存在（boot() 写入的 file URL）；c.root 与 ctx.root 是同一个根对象，
+    // 其余取值形态在插件所在的子上下文上恒为 undefined——单臂即可，不做四重猜测。
+    const profileDir = profileDirFromBaseUrl(c.root?.baseUrl)
     const configPath = profileDir ? join(profileDir, CONFIG_FILENAME) : null
     log('插件加载，profile 目录：' + (profileDir || '未知'))
 
@@ -72,38 +136,31 @@ export function apply(ctx: any): void {
       return configPath
     }
 
-    /** 读取并合并配置：以 DEFAULTS 为基底，逐层覆盖用户配置；同时返回原文供容错提取媒体引用。 */
-    async function readConfig(): Promise<{ cfg: any; raw: string | null }> {
+    /** 读取并合并配置：以 DEFAULTS 为基底逐层合并用户配置；同时返回原文供容错提取媒体引用、
+     *  issues 汇集"非法字段已回退默认值"的记录（随 /synthwave-theme-config 透出，不静默）。 */
+    async function readConfig(): Promise<{ cfg: any; raw: string | null; issues: string[] }> {
       let cfg = DEFAULTS
       let raw: string | null = null
+      const issues: string[] = []
       try {
         const file = await ensureConfigFile()
         if (file !== null) {
           raw = await readFile(file, 'utf8')
-          const parsed = parseJsonc(raw)
-          cfg = {
-            ...DEFAULTS, ...parsed,
-            textGlow: { ...DEFAULTS.textGlow, ...(parsed.textGlow || {}) },
-            background: {
-              ...DEFAULTS.background, ...(parsed.background || {}),
-              video: { ...DEFAULTS.background.video, ...((parsed.background && parsed.background.video) || {}) },
-              images: { ...DEFAULTS.background.images, ...((parsed.background && parsed.background.images) || {}) },
-            },
-          }
+          cfg = mergeConfig(parseJsonc(raw), issues)
         }
       } catch (e) {
+        // 解析/读取失败：整体回退默认值（/raw 接口的 parseError 与卡片黄条会同步提示用户）。
+        issues.push('配置文件解析或读取失败，已整体回退默认值')
         console.error('dsh-theme-synthwave: config read failed:', (e as Error)?.message)
       }
-      return { cfg, raw }
+      return { cfg, raw, issues }
     }
 
     /** 读取动态背景浏览器缓存天数（0=不缓存，默认 30 天），供媒体响应头 Cache-Control 使用。 */
     async function readCacheDays(): Promise<number> {
-      try {
-        const { cfg } = await readConfig()
-        const d = cfg.background.video.cacheDays
-        return typeof d === 'number' && isFinite(d) && d >= 0 ? Math.round(d) : 30
-      } catch { return 30 }
+      // readConfig 内部已全量兜底、不会 reject；这里只需校验用户可能写出的非法值。
+      const { cfg } = await readConfig()
+      return normalizeCacheDays(cfg.background.video.cacheDays)
     }
 
     /** 解析单个媒体引用：URL 原样返回，裸文件名解析到对应媒体目录。 */
@@ -118,7 +175,7 @@ export function apply(ctx: any): void {
     /** 把配置里的媒体引用注册到 nameToTarget，并生成浏览器可访问的 /synthwave-theme-media URL。 */
     async function registerMedia(cfg: any): Promise<{ video: any; images: string[] }> {
       nameToTarget.clear()
-      const resolveOne = async (kind: 'video' | 'image', p: string): Promise<{ url: string; size?: number; lastModified?: number } | string | null> => {
+      const resolveOne = async (kind: 'video' | 'image', p: string): Promise<{ url: string; size?: number } | string | null> => {
         const t = await resolveMedia(kind, p)
         if (t === null) return null
         if (typeof t === 'string') return t
@@ -126,24 +183,19 @@ export function apply(ctx: any): void {
         const seg = KIND_DIR[kind]
         nameToTarget.set(seg + ':' + name, t)
         const url = '/synthwave-theme-media/' + seg + '/' + encodeURIComponent(name)
-        // 本地文件可读取出精确字节数与修改时间（供前端流量决策/缓存元数据使用）。
+        // 本地文件可读取出精确字节数（供前端流量决策使用）；远程 URL 无 size，由前端标注"大小未知"。
         try {
           const info: any = await fs.stat(t)
-          const size = info && typeof info.size === 'number' ? info.size : (info && typeof info.bytes === 'number' ? info.bytes : undefined)
-          const mtimeMs =
-            (info && typeof info.mtimeMs === 'number') ? info.mtimeMs
-              : (info && typeof info.mtime === 'number') ? info.mtime
-                : (info && typeof info.mtimeNs === 'bigint') ? Number(info.mtimeNs / 1000000n)
-                  : (info && typeof info.mtimeNs === 'number') ? Math.round(info.mtimeNs / 1e6)
-                    : (info && typeof info.lastModified === 'number') ? info.lastModified
-                      : undefined
-          return { url, size, lastModified: mtimeMs }
+          // fs 服务契约（@deepseek-ai/dsh-fs 的 FsInfo）只有 { version, type, size? }：
+          // 不存在 bytes/mtime*/lastModified 字段，不要猜测其他形状。
+          const size = info && typeof info.size === 'number' ? info.size : undefined
+          return { url, size }
         } catch { /* stat 失败时仅返回 URL */ }
         return url
       }
 
-      /** 把 resolveOne 的结果规整为 { url, size?, lastModified? } 描述。 */
-      const norm = (r: string | { url: string; size?: number; lastModified?: number } | null): { url: string; size?: number; lastModified?: number } | null =>
+      /** 把 resolveOne 的结果规整为 { url, size? } 描述。 */
+      const norm = (r: string | { url: string; size?: number } | null): { url: string; size?: number } | null =>
         typeof r === 'string' ? { url: r } : r
 
       // 视频：解析 path 字段，成功则组装视频播放配置。
@@ -157,12 +209,11 @@ export function apply(ctx: any): void {
             loop: cfg.background.video.loop !== false,
             muted: cfg.background.video.muted !== false,
             objectFit: cfg.background.video.objectFit || 'cover',
-            // 自动播放策略（always|wifi-only|never）与缓存天数（0=不缓存）。
-            autoplay: (cfg.background.video.autoplay === 'always' || cfg.background.video.autoplay === 'wifi-only' || cfg.background.video.autoplay === 'never') ? cfg.background.video.autoplay : 'never',
-            cacheDays: typeof cfg.background.video.cacheDays === 'number' ? cfg.background.video.cacheDays : 30,
-            // 视频大小（字节）与磁盘修改时间；远程 URL 为 undefined（前端标注未知）。
+            // 自动播放策略（always|wifi-only|never）与缓存天数（0=不缓存），非法值归一化到默认。
+            autoplay: normalizeAutoplay(cfg.background.video.autoplay),
+            cacheDays: normalizeCacheDays(cfg.background.video.cacheDays),
+            // 视频大小（字节）；远程 URL 为 undefined（前端标注未知）。
             size: typeof r.size === 'number' ? r.size : undefined,
-            lastModified: typeof r.lastModified === 'number' ? r.lastModified : undefined,
           }
         }
       }
@@ -177,24 +228,19 @@ export function apply(ctx: any): void {
       return { video, images }
     }
 
-    /** 组装浏览器端 /synthwave-theme-config 返回的完整配置。 */
-    async function buildMediaConfig(): Promise<any> {
-      const { cfg, raw } = await readConfig()
-      const { video, images } = await registerMedia(cfg)
-      // 原始媒体引用：从容错提取，即使配置整体解析失败也能展示/移除媒体记录。
-      const sources = raw !== null ? extractSources(raw) : { video: '', images: [] as string[] }
+    /** 组装 /synthwave-theme-config 响应中与"媒体解析结果"无关的公共部分。
+     *  正常路径与降级路径共用本函数，杜绝手写兜底对象与真实输出漂移。 */
+    function baseConfigPayload(cfg: any, sources: { video: string; images: string[] }, issues: string[]): any {
       return {
         configPath,
         textGlow: cfg.textGlow,
         background: {
-          video,
-          images,
           // 动态背景自动播放策略与浏览器缓存天数（透传给前端用于流量决策）。
-          videoAutoplay: (cfg.background.video.autoplay === 'always' || cfg.background.video.autoplay === 'wifi-only' || cfg.background.video.autoplay === 'never') ? cfg.background.video.autoplay : 'never',
-          videoCacheDays: typeof cfg.background.video.cacheDays === 'number' ? cfg.background.video.cacheDays : 30,
+          videoAutoplay: normalizeAutoplay(cfg.background.video.autoplay),
+          videoCacheDays: normalizeCacheDays(cfg.background.video.cacheDays),
           imagesAlpha: typeof cfg.background.images.alpha === 'number' ? cfg.background.images.alpha : 0.85,
           slideshow: {
-            intervalMs: cfg.background.images.intervalMs || 8000,
+            intervalMs: clampIntervalMs(cfg.background.images.intervalMs, issues),
             order: cfg.background.images.order === 'random' ? 'random' : 'sequential',
           },
           baseAlpha: typeof cfg.background.baseAlpha === 'number' ? cfg.background.baseAlpha : 0.5,
@@ -203,7 +249,20 @@ export function apply(ctx: any): void {
         },
         fontScale: typeof cfg.fontScale === 'number' ? cfg.fontScale : 1.06,
         sources,
+        configIssues: issues,
       }
+    }
+
+    /** 组装浏览器端 /synthwave-theme-config 返回的完整配置。 */
+    async function buildMediaConfig(): Promise<any> {
+      const { cfg, raw, issues } = await readConfig()
+      const { video, images } = await registerMedia(cfg)
+      // 原始媒体引用：从容错提取，即使配置整体解析失败也能展示/移除媒体记录。
+      const sources = raw !== null ? extractSources(raw) : { video: '', images: [] as string[] }
+      const payload = baseConfigPayload(cfg, sources, issues)
+      payload.background.video = video
+      payload.background.images = images
+      return payload
     }
 
     /** 删除从配置“裸文件名”引用中消失的媒体文件（Option A 清理策略）。 */
@@ -278,9 +337,16 @@ export function apply(ctx: any): void {
           res.writeHead(200, { 'Content-Type': 'application/json', 'Cache-Control': 'no-store' })
           res.end(JSON.stringify(cfg))
         } catch (e) {
+          // 降级响应与正常响应同构（同一个组装函数），并以 500 明示故障，
+          // 不再伪装成 200"未配置媒体"掩盖宿主端异常。
           try {
-            res.writeHead(200, { 'Content-Type': 'application/json' })
-            res.end(JSON.stringify({ configPath, textGlow: DEFAULTS.textGlow, background: { video: null, images: [], imagesAlpha: 0.85, slideshow: { intervalMs: 8000, order: 'sequential' }, baseAlpha: 0.5, blur: 2 }, fontScale: 1.06, sources: { video: '', images: [] } }))
+            const issues = ['配置读取失败：' + String((e as Error)?.message || e)]
+            const payload = baseConfigPayload(DEFAULTS, { video: '', images: [] }, issues)
+            payload.background.video = null
+            payload.background.images = []
+            payload.degraded = true
+            res.writeHead(500, { 'Content-Type': 'application/json', 'Cache-Control': 'no-store' })
+            res.end(JSON.stringify(payload))
           } catch (e2) { /* ignore */ }
         }
       },
@@ -534,12 +600,15 @@ export function apply(ctx: any): void {
             res.end(JSON.stringify({ ok: false, error: '不支持的文件类型：' + name }))
             return
           }
-          const bytes = await readBody(req, MAX_UPLOAD_BYTES)
-          if (bytes === null) {
-            res.writeHead(413, { 'Content-Type': 'application/json' })
-            res.end(JSON.stringify({ ok: false, error: '文件超过 512MB 上限' }))
+          const body = await readBody(req, MAX_UPLOAD_BYTES)
+          if (!body.ok) {
+            // 超限与流错误是两种失效：前者 413 提示压缩文件，后者（客户端断开等）如实报 500。
+            const tooLarge = body.reason === 'too-large'
+            res.writeHead(tooLarge ? 413 : 500, { 'Content-Type': 'application/json' })
+            res.end(JSON.stringify({ ok: false, error: tooLarge ? '文件超过 512MB 上限' : '上传流读取失败（连接中断？）' }))
             return
           }
+          const bytes = body.bytes
           const file = await ensureConfigFile()
           if (file === null) {
             res.writeHead(500, { 'Content-Type': 'application/json' })

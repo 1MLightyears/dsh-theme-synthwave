@@ -65,11 +65,9 @@ function playVideo(bg: HTMLElement, video: any, blurFilter: string, disposers: A
   // 决定是否自动播放：本机已有缓存则始终自动播放，否则按 autoplay 策略（移动端默认 never）。
   const autoplay = typeof video.autoplay === 'string' ? video.autoplay : 'never'
   void (async () => {
-    let shouldAuto = false
-    try {
-      const cached = await hasCachedVideo(video.url)
-      shouldAuto = shouldAutoplay(autoplay, cached)
-    } catch { shouldAuto = false }
+    // hasCachedVideo 内部已全量兜底（Cache Storage 不可用/异常 → false），不会再抛出，无需再包一层。
+    const cached = await hasCachedVideo(video.url)
+    const shouldAuto = shouldAutoplay(autoplay, cached)
 
     if (shouldAuto) {
       // 尝试自动播放：成功则无需按钮；失败（如浏览器策略）则回退显示按钮。
@@ -99,7 +97,10 @@ function imageMerrygo(bg: HTMLElement, cfg: any, blurFilter: string, disposers: 
   if (imgs.length > 1) {
     const slideshow = cfg.slideshow || {}
     const order = slideshow.order === 'random' ? 'random' : 'sequential'
-    const intervalMs = slideshow.intervalMs || 8000
+    // 宿主端已把 intervalMs 钳制到 ≥1000ms；这里只兜住"fetch 失败的内置默认配置"缺字段的情况。
+    const intervalMs = typeof slideshow.intervalMs === 'number' && Number.isFinite(slideshow.intervalMs)
+      ? Math.max(1000, Math.round(slideshow.intervalMs))
+      : 8000
     const timer = setInterval(function () {
       // 随机模式避免连续选中同一张。
       if (order === 'random') {
