@@ -1,6 +1,11 @@
 // 动态背景（视频）的加载/缓存工具：负责“流量决策”所需的信息——
 // 1) 缓存元数据（源地址、字节大小、下载时间）存放于 localStorage（见 POINT-1 注释）；
 // 2) 实际字节缓存使用 Cache Storage API（可枚举、可删除、可读大小，支撑“清理缓存”按钮）；
+//    注意：Cache Storage 仅在安全上下文（HTTPS / localhost）暴露——远程 HTTP 访问没有
+//    caches 对象，自有字节缓存整体失效，浏览器里唯一的“本地缓存”退化为 HTTP 缓存
+//    （宿主端媒体响应带 Cache-Control: max-age=<cacheDays> 天）。因此“零流量可播”
+//    的判定（isVideoCached）在 Cache Storage 之外还要探测 HTTP 缓存，并以
+//    localStorage 元数据兜底，否则远程访问每次都会误弹“加载动态背景”按钮。
 // 3) 网络连接判定（WiFi / 省流模式）用于自动播放策略。
 //
 // POINT-1：缓存元数据存放位置是 localStorage（关键：仅存元数据，字节不进 localStorage。
@@ -81,6 +86,57 @@ export async function hasCachedVideo(url: string): Promise<boolean> {
     const resp = await cache.match(url)
     return resp !== undefined
   } catch { return false }
+}
+
+/**
+ * 判定“本机已有该视频、零流量即可播放”，供自动播放决策使用。三层信号按可信度依次：
+ * 1) Cache Storage 命中——自有字节缓存，必定零流量（仅安全上下文可用）；
+ * 2) 浏览器 HTTP 缓存探测（fetch only-if-cached，探测本身绝不产生网络请求）——
+ *    远程 HTTP 访问（非安全上下文）没有 Cache Storage，而宿主端媒体响应带
+ *    Cache-Control: max-age，视频字节实际躺在 HTTP 缓存里，命中即零流量；
+ * 3) localStorage 元数据兜底——only-if-cached 不受支持的旧浏览器上，若元数据
+ *    记录时间仍落在 cacheDays 窗口内，视作“大概率仍在 HTTP 缓存”。
+ * @param cacheDays 宿主端配置的浏览器缓存天数（0=不缓存）；非正数时只信 Cache Storage。
+ */
+export async function isVideoCached(url: string, cacheDays: number): Promise<boolean> {
+  // 1) 自有 Cache Storage 命中：最可信，直接判“已缓存”。
+  if (await hasCachedVideo(url)) return true
+  // cacheDays 归一化：仅当宿主端明确允许缓存（>0）时，HTTP 缓存 / 元数据信号才有意义
+  // （cacheDays=0 时宿主端回 no-store，HTTP 缓存必然为空，凭元数据自动播放会白耗流量）。
+  const days = (typeof cacheDays === 'number' && Number.isFinite(cacheDays) && cacheDays > 0)
+    ? cacheDays
+    : 0
+  if (days <= 0) return false
+  // 2) HTTP 缓存探测：结果权威（true/false 都直接采信，false 意味着确定要耗流量）。
+  const probed = await probeHttpCache(url)
+  if (probed !== null) return probed
+  // 3) 探测不可用（跨源 URL / 浏览器不支持 only-if-cached）：退回元数据启发式。
+  return metaFresh(url, days)
+}
+
+/**
+ * 探测浏览器 HTTP 缓存中是否已有该视频：`cache: 'only-if-cached'` 按规范只读缓存、
+ * 绝不发起真实网络请求——命中回存储的 200，未命中回 504，因此探测本身零流量。
+ * 返回 true=命中、false=确定未命中、null=无法判定（跨源 URL / 浏览器不支持 / 其他异常）。
+ */
+async function probeHttpCache(url: string): Promise<boolean | null> {
+  // 规范要求 only-if-cached 必须搭配 mode:'same-origin'，跨源 URL（外部视频直链）无法探测。
+  let sameOrigin = false
+  try { sameOrigin = new URL(url, location.href).origin === location.origin } catch { return null }
+  if (!sameOrigin) return null
+  try {
+    const resp = await fetch(url, { cache: 'only-if-cached', mode: 'same-origin' })
+    // 命中：缓存直接给出存储的 200；未命中：以 504 表达。其余状态不应出现，
+    // 一律按“确定未命中”处理（保守：不据此零流量自动播放）。
+    return resp.ok
+  } catch { return null }   // TypeError：浏览器不支持 only-if-cached 等 → 无法判定
+}
+
+/** localStorage 元数据兜底：记录存在且落在 cacheDays 天窗口内 ⇒ 大概率仍在 HTTP 缓存。 */
+function metaFresh(url: string, days: number): boolean {
+  const m = readMetaMap()[url]
+  if (!m || typeof m.savedAt !== 'number') return false
+  return Date.now() - m.savedAt < days * 86400 * 1000
 }
 
 /**

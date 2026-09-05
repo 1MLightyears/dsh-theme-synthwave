@@ -2,7 +2,7 @@
 // 三种背景实现拆分为 playVideo / imageMerrygo / defaultBackground 三个函数，便于解耦与后续单独维护。
 
 import { hueShift } from './color.ts'
-import { formatBytes, hasCachedVideo, obtainVideo, shouldAutoplay } from './videoCache.ts'
+import { formatBytes, isVideoCached, obtainVideo, shouldAutoplay } from './videoCache.ts'
 
 /**
  * 把视频真正播放起来：优先复用本地缓存字节（objectUrl），否则触发网络下载。
@@ -62,11 +62,14 @@ function playVideo(bg: HTMLElement, video: any, blurFilter: string, disposers: A
   Object.assign(v.style, { position: 'absolute', inset: '0', width: '100%', height: '100%', objectFit: video.objectFit || 'cover', background: '#000', filter: blurFilter, pointerEvents: 'none' })
   bg.appendChild(v)
 
-  // 决定是否自动播放：本机已有缓存则始终自动播放，否则按 autoplay 策略（移动端默认 never）。
+  // 决定是否自动播放：本机已有缓存（Cache Storage / HTTP 缓存 / 元数据，见 isVideoCached）
+  // 则始终自动播放，否则按 autoplay 策略（移动端默认 never）。
   const autoplay = typeof video.autoplay === 'string' ? video.autoplay : 'never'
+  // 浏览器缓存天数与宿主端 Cache-Control 对应；缺失/非法按 0 处理（保守：不凭 HTTP 缓存自动播放）。
+  const cacheDays = typeof video.cacheDays === 'number' && Number.isFinite(video.cacheDays) ? video.cacheDays : 0
   void (async () => {
-    // hasCachedVideo 内部已全量兜底（Cache Storage 不可用/异常 → false），不会再抛出，无需再包一层。
-    const cached = await hasCachedVideo(video.url)
+    // isVideoCached 内部已全量兜底（Cache Storage 不可用/HTTP 缓存探测失败 → 逐层降级），不会再抛出。
+    const cached = await isVideoCached(video.url, cacheDays)
     const shouldAuto = shouldAutoplay(autoplay, cached)
 
     if (shouldAuto) {
