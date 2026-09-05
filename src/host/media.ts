@@ -1,7 +1,10 @@
 // 媒体文件工具：文件名/MIME 处理、类型校验、唯一路径生成，以及从配置中收集引用的“裸文件名”。
 
 import { existsSync } from 'node:fs'
+import { unlink } from 'node:fs/promises'
 import { join } from 'node:path'
+
+import { parseJsonc } from './jsonc.ts'
 
 /** 取路径最后一段（兼容 / 与 \ 分隔符），空结果兜底为 'file'。 */
 export function basename(p: string): string {
@@ -90,4 +93,24 @@ export function collectReferencedBareNames(cfg: any): { video: Set<string>; imag
     if (n !== null) images.add(n)
   }
   return { video, images }
+}
+
+/** 删除从配置 oldRaw → newRaw 中消失的“裸文件名”引用对应的媒体文件（Option A 清理策略）。
+ *  自 index.ts 闭包提升为导出函数：配置写入路径（设置/上传/保存原文）与资源包落装
+ *  （packInstall.ts）共用同一份清理逻辑，避免两处实现漂移。 */
+export async function reconcileMedia(profileDir: string | null, oldRaw: string, newRaw: string): Promise<void> {
+  if (!profileDir) return
+  let before: any = null
+  let after: any = null
+  try { before = collectReferencedBareNames(parseJsonc(oldRaw)) } catch { before = null }
+  try { after = collectReferencedBareNames(parseJsonc(newRaw)) } catch { after = null }
+  if (before === null || after === null) return
+  for (const kind of ['video', 'images'] as const) {
+    const dir = join(profileDir, 'dsh-theme-synthwave', kind)
+    const otherKind = kind === 'video' ? 'images' : 'video'
+    for (const name of before[kind]) {
+      if (after[kind].has(name) || after[otherKind].has(name)) continue
+      try { await unlink(join(dir, name)) } catch { /* 文件可能已不存在，忽略 */ }
+    }
+  }
 }

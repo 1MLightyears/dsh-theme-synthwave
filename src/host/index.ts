@@ -2,19 +2,20 @@
 // 媒体文件的上传与静态服务，以及“打开配置文件”等系统交互。浏览器端见 src/client/index.ts。
 
 import { existsSync } from 'node:fs'
-import { mkdir, readFile, unlink, writeFile } from 'node:fs/promises'
+import { mkdir, readFile, writeFile } from 'node:fs/promises'
 import { dirname, join } from 'node:path'
 
 import { parseJsonc, applyConfigEdit, applyConfigRemove, applyConfigSetScalar, extractSources } from './jsonc.ts'
 import {
   basename,
-  collectReferencedBareNames,
   MAX_UPLOAD_BYTES,
   mimeOf,
+  reconcileMedia,
   sanitizeName,
   uniqueFilePath,
   validExtFor,
 } from './media.ts'
+import { bootstrapPack } from './packInstall.ts'
 import { readBody, readJsonBody } from './http.ts'
 import { profileDirFromBaseUrl, openPath } from './system.ts'
 import { CONFIG_FILENAME, DEFAULT_CONFIG_JSONC, DEFAULTS, EXAMPLE_CONFIG_PATH } from './config.ts'
@@ -265,23 +266,9 @@ export function apply(ctx: any): void {
       return payload
     }
 
-    /** 删除从配置“裸文件名”引用中消失的媒体文件（Option A 清理策略）。 */
-    async function reconcileMedia(oldRaw: string, newRaw: string): Promise<void> {
-      if (!profileDir) return
-      let before: any = null
-      let after: any = null
-      try { before = collectReferencedBareNames(parseJsonc(oldRaw)) } catch { before = null }
-      try { after = collectReferencedBareNames(parseJsonc(newRaw)) } catch { after = null }
-      if (before === null || after === null) return
-      for (const kind of ['video', 'images'] as const) {
-        const dir = join(profileDir, 'dsh-theme-synthwave', kind)
-        const otherKind = kind === 'video' ? 'images' : 'video'
-        for (const name of before[kind]) {
-          if (after[kind].has(name) || after[otherKind].has(name)) continue
-          try { await unlink(join(dir, name)) } catch { /* 文件可能已不存在，忽略 */ }
-        }
-      }
-    }
+    // 删除从配置“裸文件名”引用中消失的媒体文件的清理逻辑已提升为 media.ts 的导出函数
+    // reconcileMedia(profileDir, oldRaw, newRaw)——供上方各配置写入接口与资源包落装
+    // （packInstall.ts）共用同一份实现，避免两处漂移。
 
     // Step 2. 注册静态媒体服务：按 seg:name 路由返回图片/视频字节。
     const unregisterMedia = webServer.register({
@@ -428,7 +415,7 @@ export function apply(ctx: any): void {
           }
           const oldRaw = await readFile(file, 'utf8')
           await writeFile(file, body.raw, 'utf8')
-          await reconcileMedia(oldRaw, body.raw)
+          await reconcileMedia(profileDir, oldRaw, body.raw)
           res.writeHead(200, { 'Content-Type': 'application/json' })
           res.end(JSON.stringify({ ok: true, path: file }))
         } catch (e) {
@@ -468,7 +455,7 @@ export function apply(ctx: any): void {
           const raw = await readFile(file, 'utf8')
           const next = applyConfigEdit(raw, kind, value)
           await writeFile(file, next, 'utf8')
-          await reconcileMedia(raw, next)
+          await reconcileMedia(profileDir, raw, next)
           res.writeHead(200, { 'Content-Type': 'application/json' })
           res.end(JSON.stringify({ ok: true, path: file }))
         } catch (e) {
@@ -548,7 +535,7 @@ export function apply(ctx: any): void {
           const raw = await readFile(file, 'utf8')
           const next = applyConfigRemove(raw, kind, value)
           await writeFile(file, next, 'utf8')
-          await reconcileMedia(raw, next)
+          await reconcileMedia(profileDir, raw, next)
           res.writeHead(200, { 'Content-Type': 'application/json' })
           res.end(JSON.stringify({ ok: true, path: file }))
         } catch (e) {
@@ -628,7 +615,7 @@ export function apply(ctx: any): void {
           const raw = await readFile(file, 'utf8')
           const next = applyConfigEdit(raw, kind, basename(dest))
           await writeFile(file, next, 'utf8')
-          await reconcileMedia(raw, next)
+          await reconcileMedia(profileDir, raw, next)
           res.writeHead(200, { 'Content-Type': 'application/json' })
           res.end(JSON.stringify({ ok: true, path: dest }))
         } catch (e) {
@@ -638,9 +625,23 @@ export function apply(ctx: any): void {
     })
     c.effect(() => unregisterUpload)
 
-    // Step 5. 宿主插件加载时立即落地 profile 配置，确保文件在浏览器首次请求前就存在。
+    // Step 5. 宿主插件加载时立即落地 profile 配置，确保文件在浏览器首次请求前就存在；
+    // 并后台落装资源包（postinstall 已尽力预下载；此处幂等：.pack.json 标记存在即跳过。
+    // 失败只记录含手动指引的日志，绝不阻塞插件加载——浏览器端继续用无配置默认 fallback）。
     void ensureConfigFile()
+    if (profileDir !== null) {
+      void bootstrapPack({ profileDir, configPath, log })
+        .catch((e: unknown) => log('资源包自动落装失败：' + String((e as Error)?.message || e)))
+    }
 
     c.effect(() => unregisterConfig)
   })
 }
+
+// ── 资源包工具的公共再导出 ────────────────────────────────────────────────────
+// 供 scripts/postinstall.mjs 与 test/ 复用（直接按文件路径 import lib/index.js，
+// 不经 cordis 加载器）。lib 因此保持单一 node 产物：多入口会触发 rolldown chunk
+// 拆分，产出带内容哈希的 chunk 文件名，徒增发布与 git 噪音。
+export { fetchPack, extractPack, manualHelp, parseLatestTagFromLocation, cacheRoot } from './pack.ts'
+export { bootstrapPack, applyPack } from './packInstall.ts'
+export type { ApplyPackOptions, BootstrapPackOptions } from './packInstall.ts'

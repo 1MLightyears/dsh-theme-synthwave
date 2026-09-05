@@ -1,6 +1,6 @@
 {
   "name": "@1mlightyears/dsh-theme-synthwave",
-  "version": "0.2.0",
+  "version": "0.2.1",
   "description": "DSH Synthwave theme plugin: neon glow hover/focus, translucent panels over image/video background, configurable blur, fontScale root font-size.",
   "type": "module",
   "main": "lib/index.js",
@@ -19,12 +19,14 @@
     }
   },
   "scripts": {
-    "build": "tsdown",
-    "prepare": "tsdown",
-    "prepublishOnly": "npm run build"
+    "build": "node scripts/clean-lib.mjs && tsdown && node scripts/check-bundle.mjs",
+    "prepare": "npm run build",
+    "prepublishOnly": "npm run build",
+    "postinstall": "node scripts/postinstall.mjs"
   },
   "files": [
     "lib",
+    "scripts",
     "cordis.patch.yml",
     "config.dsh-theme-synthwave.example.jsonc",
     "README.md",
@@ -43,6 +45,11 @@
   "license": "Apache-2.0",
   "devDependencies": {
     "lightningcss": "^1.32.0",
-    "tsdown": "^0.22.2"
+    "tsdown": "^0.22.2",
+    "undici": "^6.28.1",
+    "yauzl": "^2.10.0"
+  },
+  "engines": {
+    "node": ">=18"
   }
 }

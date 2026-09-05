@@ -18,6 +18,14 @@ const CACHE_NAME = 'dsh-theme-synthwave-media'       // Cache Storage 桶：视�
 
 interface VideoMeta { url: string; size?: number; savedAt: number }
 
+/** 日志前缀，便于在 DevTools 控制台 grep 本模块的排错日志（与 OpenConfigCard 一致）。 */
+const LOG_PREFIX = '[dsh-theme-synthwave]'
+
+/** 输出一条浏览器端排错日志。 */
+function log(message: string): void {
+  console.log(LOG_PREFIX + ' ' + message)
+}
+
 /** 把字节数格式化为可读文案（“12.3 MB”“862 KB”“未知”）。 */
 export function formatBytes(n: number | undefined | null): string {
   if (typeof n !== 'number' || !Number.isFinite(n) || n < 0) return '未知'
@@ -100,18 +108,29 @@ export async function hasCachedVideo(url: string): Promise<boolean> {
  */
 export async function isVideoCached(url: string, cacheDays: number): Promise<boolean> {
   // 1) 自有 Cache Storage 命中：最可信，直接判“已缓存”。
-  if (await hasCachedVideo(url)) return true
+  if (await hasCachedVideo(url)) {
+    log('缓存判定① Cache Storage 命中（零流量）')
+    return true
+  }
   // cacheDays 归一化：仅当宿主端明确允许缓存（>0）时，HTTP 缓存 / 元数据信号才有意义
   // （cacheDays=0 时宿主端回 no-store，HTTP 缓存必然为空，凭元数据自动播放会白耗流量）。
   const days = (typeof cacheDays === 'number' && Number.isFinite(cacheDays) && cacheDays > 0)
     ? cacheDays
     : 0
-  if (days <= 0) return false
+  if (days <= 0) {
+    log('缓存判定：cacheDays=' + cacheDays + '，不使用 HTTP 缓存/元数据信号（仅 Cache Storage）')
+    return false
+  }
   // 2) HTTP 缓存探测：结果权威（true/false 都直接采信，false 意味着确定要耗流量）。
   const probed = await probeHttpCache(url)
-  if (probed !== null) return probed
+  if (probed !== null) {
+    log('缓存判定② HTTP 缓存探测：' + (probed ? '命中（零流量）' : '确定未命中'))
+    return probed
+  }
   // 3) 探测不可用（跨源 URL / 浏览器不支持 only-if-cached）：退回元数据启发式。
-  return metaFresh(url, days)
+  const fresh = metaFresh(url, days)
+  log('缓存判定③ 元数据兜底：' + (fresh ? '命中（' + days + ' 天窗口内，大概率仍在 HTTP 缓存）' : '无记录或已过期'))
+  return fresh
 }
 
 /**
@@ -123,13 +142,19 @@ async function probeHttpCache(url: string): Promise<boolean | null> {
   // 规范要求 only-if-cached 必须搭配 mode:'same-origin'，跨源 URL（外部视频直链）无法探测。
   let sameOrigin = false
   try { sameOrigin = new URL(url, location.href).origin === location.origin } catch { return null }
-  if (!sameOrigin) return null
+  if (!sameOrigin) {
+    log('缓存判定② HTTP 缓存探测跳过：非同源 URL（' + url + '）')
+    return null
+  }
   try {
     const resp = await fetch(url, { cache: 'only-if-cached', mode: 'same-origin' })
     // 命中：缓存直接给出存储的 200；未命中：以 504 表达。其余状态不应出现，
     // 一律按“确定未命中”处理（保守：不据此零流量自动播放）。
     return resp.ok
-  } catch { return null }   // TypeError：浏览器不支持 only-if-cached 等 → 无法判定
+  } catch {
+    log('缓存判定② HTTP 缓存探测不可用（浏览器不支持 only-if-cached？），退回元数据兜底')
+    return null
+  }
 }
 
 /** localStorage 元数据兜底：记录存在且落在 cacheDays 天窗口内 ⇒ 大概率仍在 HTTP 缓存。 */

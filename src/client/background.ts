@@ -4,6 +4,14 @@
 import { hueShift } from './color.ts'
 import { formatBytes, isVideoCached, obtainVideo, shouldAutoplay } from './videoCache.ts'
 
+/** 日志前缀，便于在 DevTools 控制台 grep 排错日志（与 OpenConfigCard 一致）。 */
+const LOG_PREFIX = '[dsh-theme-synthwave]'
+
+/** 输出一条浏览器端排错日志。 */
+function log(message: string): void {
+  console.log(LOG_PREFIX + ' ' + message)
+}
+
 /**
  * 把视频真正播放起来：优先复用本地缓存字节（objectUrl），否则触发网络下载。
  * @param forceMuted 自动播放路径必须静音（浏览器策略）；用户点击路径沿用配置的 muted。
@@ -13,8 +21,12 @@ async function startPlayback(v: HTMLVideoElement, url: string, forceMuted: boole
   try {
     const got = await obtainVideo(url)
     if (got && got.objectUrl) {
+      // usedCache=false 也可能是零流量：远程 HTTP（非安全上下文）下 Cache Storage 不可用，
+      // 字节由浏览器 HTTP 缓存/网络提供，fetch 层无法区分，只如实标注。
+      log('视频获取完成：usedCache=' + got.usedCache + '，size=' + formatBytes(got.size))
       v.src = got.objectUrl
     } else {
+      log('视频获取失败：回退 <video> 直连原 URL（' + url + '）')
       // 获取失败回退：直接交给浏览器用原 URL 加载（依赖 HTTP 缓存）。
       v.src = url
     }
@@ -71,11 +83,16 @@ function playVideo(bg: HTMLElement, video: any, blurFilter: string, disposers: A
     // isVideoCached 内部已全量兜底（Cache Storage 不可用/HTTP 缓存探测失败 → 逐层降级），不会再抛出。
     const cached = await isVideoCached(video.url, cacheDays)
     const shouldAuto = shouldAutoplay(autoplay, cached)
+    log('动态背景决策：' + video.url + ' → ' + (shouldAuto ? '自动播放' : '显示加载按钮')
+      + '（autoplay=' + autoplay + '，cacheDays=' + cacheDays + '，cached=' + cached + '）')
 
     if (shouldAuto) {
       // 尝试自动播放：成功则无需按钮；失败（如浏览器策略）则回退显示按钮。
       const ok = await startPlayback(v, video.url, true)
-      if (!ok) buildPlayButton(v, video, disposers)
+      if (!ok) {
+        log('自动播放被浏览器拒绝（低电量模式/播放策略？），回退显示加载按钮')
+        buildPlayButton(v, video, disposers)
+      }
     } else {
       buildPlayButton(v, video, disposers)
     }
