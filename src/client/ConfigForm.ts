@@ -1,8 +1,12 @@
-// 合成波主题的配置卡片：在设置页提供选择/上传背景媒体、移除媒体记录、编辑配置文件（含保存/取消）等交互。
+// 合成波主题的配置表单：提供选择/上传背景媒体、移除媒体记录、编辑配置文件
+// （含保存/取消）等交互，经侧边栏「插件」管理页呈现。
+// DSH 0.1.6 起 ui-plugin-manager 在主列渲染「插件」管理页，并声明
+// plugins.bundle.config keyed 槽位承载各 bundle 自带的配置表单（按包名派发，
+// 见 ui-plugin-manager/src/client/slot-contract.ts）；本插件的配置表单即注册于该
+// 槽位（页面的标题、图标与面包屑由宿主页自己绘制，这里只出表单本身）。
 
 import { createElement, useEffect, useRef, useState } from 'react'
-import { IconChevronDownOutline14 } from '@deepseek-ai/dsh-client-ui-primitives'
-import css from './OpenConfigCard.module.css'
+import css from './ConfigForm.module.css'
 import { clearCachedVideos, formatBytes } from './videoCache.ts'
 
 type Kind = 'video' | 'image'
@@ -24,9 +28,14 @@ function jsonPost(url: string, body: unknown): Promise<any> {
   }).then((res) => res.json())
 }
 
-/** 设置页配置卡片：挑选/上传背景媒体、移除媒体记录、编辑配置文件、打开当前配置或示例。 */
-export function OpenConfigCard() {
-  const [expanded, setExpanded] = useState(false)
+/** 宿主派发配置条目时的视图位：summary 是标题下的一行简介，page 是带保存控件的完整表单。 */
+export interface BundleConfigEntryProps {
+  /** 宿主请求的视图：`summary` 渲染一行简介；`page` 渲染完整配置表单（plugins.bundle.config 只会收到 page）。 */
+  readonly view?: 'summary' | 'page'
+}
+
+/** 配置表单主体：挑选/上传背景媒体、移除媒体记录、编辑配置文件、打开当前配置或示例。 */
+export function ConfigForm() {
   const [path, setPath] = useState('')
   const [hint, setHint] = useState('')
 
@@ -252,23 +261,10 @@ export function OpenConfigCard() {
     if (e && e.target) e.target.value = ''
   }
 
-  return createElement('li', {
-    className: expanded ? `${css.card} ${css.cardOpen}` : css.card,
+  return createElement('div', {
+    className: css.card,
   },
-    createElement('button', {
-      type: 'button',
-      className: css.header,
-      'aria-expanded': expanded,
-      onClick: () => { setExpanded(!expanded) },
-    },
-      createElement('span', { className: css.headText },
-        createElement('span', { className: css.name }, 'DeepSeek Harness: 合成波风格主题'),
-        createElement('span', { className: css.description }, '霓虹、背景媒体与字号缩放配置'),
-      ),
-      createElement(IconChevronDownOutline14, { className: expanded ? `${css.chevron} ${css.chevronOpen}` : css.chevron }),
-    ),
-    expanded
-      ? createElement('div', { className: css.body },
+    createElement('div', { className: css.body },
           createElement('div', { className: css.path }, path || '未找到配置文件'),
           createElement('div', { className: css.actions },
             createElement('button', { className: css.button, onClick: openConfig }, '打开配置文件'),
@@ -355,7 +351,19 @@ export function OpenConfigCard() {
             createElement('button', { className: css.button, onClick: cancel, disabled: !dirty || saving }, '取消'),
           ),
           hint === '' ? null : createElement('div', { className: css.hint }, hint),
-        )
-      : null,
+    ),
   )
+}
+
+
+/**
+ * plugins.bundle.config 槽位条目：按宿主请求的视图分发。`summary` 给一行简介
+ * （管理页把它放在标题下），`page` 给完整表单；缺省视图按 page 处理，避免
+ * 宿主不传 view 时整块配置消失。
+ */
+export function BundleConfigEntry({ view }: BundleConfigEntryProps) {
+  if (view === 'summary') {
+    return createElement('span', null, '霓虹发光、半透明面板、背景媒体与字号缩放配置')
+  }
+  return createElement(ConfigForm)
 }

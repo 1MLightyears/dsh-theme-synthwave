@@ -1,5 +1,8 @@
 # dsh-theme-synthwave bundle patch: inserts the plugin row into the web roster.
 # Install with: dsh plugin --profile web add link:<repo-root>
+# 注意：name 必须与 package.json 的 name 完全一致（含大小写）。DSH 的 client-modules
+# 扫描按「loader 行名 == 包清单 name」精确匹配来决定浏览器端入口是否进入启动图，
+# 大小写不一致会导致浏览器半侧被静默丢弃（宿主半侧仍加载，主题整个不生效）。
 - insert:
     - id: theme-synthwave
-      name: '@1MLightyears/dsh-theme-synthwave'
+      name: '@1mlightyears/dsh-theme-synthwave'

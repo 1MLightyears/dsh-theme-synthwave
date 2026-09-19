@@ -1,10 +1,11 @@
 // 背景注入功能：在 #root 之前插入铺满视口的背景层，支持视频、多图轮播与无媒体时的默认气泡动画。
 // 三种背景实现拆分为 playVideo / imageMerrygo / defaultBackground 三个函数，便于解耦与后续单独维护。
+// 优先级按“实际播放”动态判定：视频真正播放前（等加载按钮/获取失败）先展示图片轮播或气泡兜底。
 
 import { hueShift } from './color.ts'
 import { formatBytes, isVideoCached, obtainVideo, shouldAutoplay } from './videoCache.ts'
 
-/** 日志前缀，便于在 DevTools 控制台 grep 排错日志（与 OpenConfigCard 一致）。 */
+/** 日志前缀，便于在 DevTools 控制台 grep 排错日志（与 ConfigForm 一致）。 */
 const LOG_PREFIX = '[dsh-theme-synthwave]'
 
 /** 输出一条浏览器端排错日志。 */
@@ -33,17 +34,25 @@ async function startPlayback(v: HTMLVideoElement, url: string, forceMuted: boole
     if (forceMuted) v.muted = true    // 自动/后台播放必须静音，否则移动端会拒绝。
     const p = v.play()
     if (p && typeof p.catch === 'function') await p
+    // 真正播放起来才亮出视频层：此前露出的是兜底背景（图片/气泡），播放后被视频层（zIndex 更高）覆盖。
+    v.style.visibility = 'visible'
     return true
   } catch { return false }
 }
 
-/** 创建一个悬浮的“加载动态背景”按钮（pointer-events:auto，不会被背景层吞掉点击）。 */
-function buildPlayButton(v: HTMLVideoElement, video: any, disposers: Array<() => void>): HTMLButtonElement {
-  // 大小已知则标注字节数；远程 URL 拿不到大小则明确标注“大小未知”。
+/**
+ * 创建一个悬浮的背景视频按钮（pointer-events:auto，不会被背景层吞掉点击）。
+ * 同一按钮承载两种模式：cached=true 时内容已在本地，按钮是“播放”授权（点击零流量）；
+ * cached=false 时是“下载”授权（点击消耗一次流量），需标注体积供用户判断网络是否划算。
+ */
+function buildPlayButton(v: HTMLVideoElement, video: any, disposers: Array<() => void>, cached: boolean): HTMLButtonElement {
+  // 大小已知则标注字节数；远程 URL 拿不到大小则明确标注“大小未知”（仅下载模式需要）。
   const sizeLabel = (typeof video.size === 'number' && Number.isFinite(video.size)) ? formatBytes(video.size) : '大小未知'
+  const label = cached ? '播放背景视频（无需流量）' : '加载动态背景（' + sizeLabel + '）'
+  const busyLabel = cached ? '正在启动播放…' : '加载中…'
   const btn = document.createElement('button')
   btn.type = 'button'
-  btn.textContent = '加载动态背景（' + sizeLabel + '）'
+  btn.textContent = label
   btn.setAttribute('data-synthwave-play', '')
   Object.assign(btn.style, {
     position: 'fixed', right: '16px', bottom: '16px', zIndex: '2147483000',
@@ -55,9 +64,9 @@ function buildPlayButton(v: HTMLVideoElement, video: any, disposers: Array<() =>
   })
   btn.addEventListener('click', () => {
     btn.disabled = true
-    btn.textContent = '加载中…'
+    btn.textContent = busyLabel
     void startPlayback(v, video.url, false).then((ok) => {
-      if (ok) { btn.remove() } else { btn.disabled = false; btn.textContent = '加载动态背景（' + sizeLabel + '）· 失败，重试' }
+      if (ok) { btn.remove() } else { btn.disabled = false; btn.textContent = label + ' · 失败，重试' }
     })
   })
   document.body.appendChild(btn)
@@ -65,14 +74,26 @@ function buildPlayButton(v: HTMLVideoElement, video: any, disposers: Array<() =>
   return btn
 }
 
-/** 播放视频背景：按“流量决策”决定是否自动播放，否则显示可点击的加载按钮。 */
-function playVideo(bg: HTMLElement, video: any, blurFilter: string, disposers: Array<() => void>): void {
+/** 播放视频背景：按“流量决策”决定是否自动播放；需要用户操作时显示按钮（本地内容为播放授权，否则为下载授权）。 */
+function playVideo(bg: HTMLElement, video: any, bgCfg: any, blurFilter: string, disposers: Array<() => void>): void {
   const v = document.createElement('video')
   v.loop = video.loop !== false
   v.muted = video.muted !== false   // 尊重配置；自动播放路径会在 startPlayback 内强制静音。
   v.setAttribute('playsinline', '')
-  Object.assign(v.style, { position: 'absolute', inset: '0', width: '100%', height: '100%', objectFit: video.objectFit || 'cover', background: '#000', filter: blurFilter, pointerEvents: 'none' })
+  // zIndex 高于兜底层（图片/气泡，z-auto）；visibility 待真正播放再亮出（见 startPlayback）——
+  // 否则未播放的 <video>（#000 底色）会把兜底背景盖成一块黑屏。
+  Object.assign(v.style, { position: 'absolute', inset: '0', width: '100%', height: '100%', objectFit: video.objectFit || 'cover', background: '#000', filter: blurFilter, pointerEvents: 'none', zIndex: '1', visibility: 'hidden' })
   bg.appendChild(v)
+
+  // 兜底背景（图片轮播 > 默认气泡）：视频未实际播放时才渲染，且只渲染一次。
+  // 视频正常自动播放时完全不发出图片请求（省流量）；播放后视频层 zIndex 更高，天然盖住兜底层。
+  let fallbackShown = false
+  function showFallback(): void {
+    if (fallbackShown) return
+    fallbackShown = true
+    if (bgCfg.images && bgCfg.images.length) imageMerrygo(bg, bgCfg, blurFilter, disposers)
+    else defaultBackground(bg, typeof bgCfg.defaultEffect === 'number' ? bgCfg.defaultEffect : 1, blurFilter)
+  }
 
   // 决定是否自动播放：本机已有缓存（Cache Storage / HTTP 缓存 / 元数据，见 isVideoCached）
   // 则始终自动播放，否则按 autoplay 策略（移动端默认 never）。
@@ -87,14 +108,28 @@ function playVideo(bg: HTMLElement, video: any, blurFilter: string, disposers: A
       + '（autoplay=' + autoplay + '，cacheDays=' + cacheDays + '，cached=' + cached + '）')
 
     if (shouldAuto) {
-      // 尝试自动播放：成功则无需按钮；失败（如浏览器策略）则回退显示按钮。
+      // 尝试自动播放：成功则无需按钮；失败（如浏览器策略/低电量模式拒绝 play()）则回退显示按钮。
+      // 注意此时 cached 可能为 true（字节已在本地）——按钮必须是“播放”模式而非“下载”授权。
       const ok = await startPlayback(v, video.url, true)
       if (!ok) {
-        log('自动播放被浏览器拒绝（低电量模式/播放策略？），回退显示加载按钮')
-        buildPlayButton(v, video, disposers)
+        log('自动播放被浏览器拒绝（播放策略/低电量模式？），回退显示' + (cached ? '“播放背景视频”按钮' : '“加载动态背景”按钮'))
+        if (v.src) {
+          // 字节已就位（本地缓存直出的 blob 常见如此）：让视频以定格首帧充当兜底背景——
+          // 比图片更贴切且零额外流量；帧未就绪时先上图片/气泡，loadeddata 后视频层（zIndex 更高）盖住。
+          if (v.readyState >= 2) {
+            v.style.visibility = 'visible'
+          } else {
+            v.addEventListener('loadeddata', () => { v.style.visibility = 'visible' }, { once: true })
+            showFallback()
+          }
+        } else {
+          showFallback()   // 字节未拿到（获取失败，无 src）：退回图片/气泡兜底。
+        }
+        buildPlayButton(v, video, disposers, cached)
       }
     } else {
-      buildPlayButton(v, video, disposers)
+      showFallback()   // 按钮拦截期间先展示兜底背景（图片/气泡），点击加载成功后被视频覆盖。
+      buildPlayButton(v, video, disposers, cached)
     }
   })()
 }
@@ -185,9 +220,11 @@ export function injectBackground(cfg: any): () => void {
   const blurPx = typeof b.blur === 'number' ? Math.max(0, Math.min(40, Math.round(b.blur))) : 2
   const blurFilter = blurPx > 0 ? ('blur(' + blurPx + 'px)') : 'none'
 
-  // 按配置优先级选择背景实现：视频 > 多图轮播 > 默认气泡。
+  // 按优先级选择背景实现：实际播放的视频 > 多图轮播 > 默认气泡。
+  // 配置了视频时图片不再无条件让位：视频被按钮拦截/获取失败期间会先渲染图片（无图片则气泡）
+  // 兜底，视频真正播放后才被视频层盖住（见 playVideo 的 showFallback）。
   if (b.video) {
-    playVideo(bg, b.video, blurFilter, disposers)
+    playVideo(bg, b.video, b, blurFilter, disposers)
   } else if (b.images && b.images.length) {
     imageMerrygo(bg, b, blurFilter, disposers)
   } else {

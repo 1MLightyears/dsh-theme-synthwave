@@ -18,7 +18,7 @@ const CACHE_NAME = 'dsh-theme-synthwave-media'       // Cache Storage 桶：视�
 
 interface VideoMeta { url: string; size?: number; savedAt: number }
 
-/** 日志前缀，便于在 DevTools 控制台 grep 本模块的排错日志（与 OpenConfigCard 一致）。 */
+/** 日志前缀，便于在 DevTools 控制台 grep 本模块的排错日志（与 ConfigForm 一致）。 */
 const LOG_PREFIX = '[dsh-theme-synthwave]'
 
 /** 输出一条浏览器端排错日志。 */

@@ -6,6 +6,8 @@ A Synthwave theme plugin for the DSH (DeepSeek Harness) Web UI.
 
 One package ships both the host half (config reading, media file serving) and the client half (theme tokens, neon glow, background media, font scaling), ready to use after installation. The background supports local image slideshows or video, semi-transparent panels that let the media show through, plus configurable neon glow, blur, and global font scaling.
 
+> **DSH version compatibility**: v0.3.0 targets **DSH v0.1.6-alpha.2**. All three relevant 0.1.6 changes are handled: (1) the client entry is matched by exact "loader row name == package manifest name" equality, so the patch row name and bundle id are unified to the lowercase package name; (2) plugin configuration moved into the sidebar Plugins management page (the `plugins.bundle.config` keyed slot, attached to this plugin's detail page by package name) instead of the bottom-left settings panel; (3) client plugins must declare their `inject` service dependencies (`['slots', 'theme']`) to avoid a parallel-activation race that would silently skip the theme. For older DSH versions (≤ 0.1.5), use v0.2.1.
+
 ![showcase](showcase.png)
 
 ## ✨ Features
@@ -17,8 +19,8 @@ One package ships both the host half (config reading, media file serving) and th
 - **Background media / default bubble blur**: `blur` 0–40px, applied only at the render layer without touching the source files.
 - **Root font scaling `fontScale`**: scales text via the root font size, avoiding CSS `zoom` hit-target and popup-positioning issues in Firefox.
 - **Light/dark adaptive tokens**: dark mode keeps the synthwave neon look; light mode automatically switches to a light background with dark text to stay readable.
-- **Config card shortcut**: in the Plugins configuration page, the card offers "Open config file" and "Copy path" buttons to quickly open or copy the current profile's `config.dsh-theme-synthwave.jsonc`.
-- **Removable media**: the config card can remove a configured video, and remove any single image from the image list; changes are written back to the local config immediately.
+- **Config page shortcut**: in the sidebar Plugins page, click "dsh-theme-synthwave" to open the plugin's detail page, whose configuration block offers "Open config file" and "Copy path" buttons to quickly open or copy the current profile's `config.dsh-theme-synthwave.jsonc`.
+- **Removable media**: the config tab can remove a configured video, and remove any single image from the image list; changes are written back to the local config immediately.
 - **Editing safety**: the config file editor supports a "Cancel" action to discard unsaved changes; if the config fails to parse, the plugin falls back to defaults (without touching the file) and shows a notice in the UI.
 
 ## 🚀 Quick start
@@ -66,13 +68,15 @@ One package ships both the host half (config reading, media file serving) and th
 
 ## ⚙️ Configuration
 
-You can also open or copy the current profile's config file path from the "DeepSeek Harness: 合成波风格主题" card in DSH Settings → Plugins → Plugin configuration.
+You can also open or copy the current profile's config file path from the plugin's detail page: open the sidebar Plugins page and click "dsh-theme-synthwave". (Since DSH 0.1.6, plugin configuration is presented through the `plugins.bundle.config` slot on the Plugins management page's detail page, replacing both the legacy "Plugin configuration" card list and the "Settings → Plugins" tab.)
 
 ![settings](settings.png)
 
+> The screenshot shows the legacy "Settings → Plugins" location from v0.2.x; since v0.3.0 the configuration form lives on the plugin's detail page in the sidebar Plugins page (click "dsh-theme-synthwave" to open it).
+
 The plugin looks for `config.dsh-theme-synthwave.jsonc` in the current profile directory (usually `$DSH_HOME/profiles/<profile>/`); if it does not exist, the plugin creates one with built-in defaults. [`config.dsh-theme-synthwave.example.jsonc`](./config.dsh-theme-synthwave.example.jsonc) is a commented reference template you can follow.
 
-In the "DeepSeek Harness: 合成波风格主题" card you can perform the common operations directly: choose/upload an image or a dynamic background, remove a dynamic background or a single image from the "Current background media" list, apply a media source via URL or bare filename, configure the dynamic background's autoplay policy and cache duration, clear all cached dynamic backgrounds, and edit the config file text ("Save" writes it, "Cancel" discards unsaved changes). If the config file fails to parse, the plugin temporarily applies defaults **without modifying the file**, and shows a notice suggesting you delete it (the plugin will recreate a default) or fix it against the example file.
+In the configuration form on the plugin's detail page you can perform the common operations directly: choose/upload an image or a dynamic background, remove a dynamic background or a single image from the "Current background media" list, apply a media source via URL or bare filename, configure the dynamic background's autoplay policy and cache duration, clear all cached dynamic backgrounds, and edit the config file text ("Save" writes it, "Cancel" discards unsaved changes). If the config file fails to parse, the plugin temporarily applies defaults **without modifying the file**, and shows a notice suggesting you delete it (the plugin will recreate a default) or fix it against the example file.
 
 > **Mobile autoplay note**: a dynamic background can be large. To save data, mobile never autoplays by default (`background.video.autoplay` defaults to `never`). Whenever the dynamic background is already cached locally (Cache Storage hit) it will autoplay with no extra data; otherwise the page shows a "Load dynamic background" button (annotated with the file size when known; remote-URL sizes are unknown), which downloads and plays only after a tap.
 
@@ -129,7 +133,7 @@ A minimal example without comments:
 - **Background media doesn't show**: make sure `config.dsh-theme-synthwave.jsonc` is in the current profile directory, the media path resolves, and you have hard-refreshed the page. See [`config.dsh-theme-synthwave.example.jsonc`](./config.dsh-theme-synthwave.example.jsonc) for parameter details.
 - **Video has no sound**: background video is muted by default, which is expected under browser autoplay policy; see the `video.muted` comment in `config.dsh-theme-synthwave.example.jsonc`.
 - **Dynamic background doesn't autoplay on mobile**: this is intentional to save data (see the "Mobile autoplay note" above). Tap "Load dynamic background" to play it; it will autoplay automatically once cached locally.
-- **How to clear cached dynamic backgrounds**: click "Clear all cached dynamic backgrounds" under "Dynamic background options" in the config card; it deletes the local browser cache and reports the count and total size released.
+- **How to clear cached dynamic backgrounds**: click "Clear all cached dynamic backgrounds" under "Dynamic background options" in the configuration form; it deletes the local browser cache and reports the count and total size released.
 
 ## 📁 Project structure
 
@@ -140,7 +144,7 @@ A minimal example without comments:
 │   │   └── index.ts          # host half: reads config, serves media and config endpoints
 │   └── client/
 │       ├── index.ts          # client half: tokens / glow / background / blur / font scaling
-│       └── OpenConfigCard.ts # plugin config card: open/copy the config file
+│       └── ConfigForm.ts # config form: open/copy the config file, media management, editor (mounted on the Plugins page)
 ├── lib/                      # build output (do not edit by hand)
 │   ├── index.js
 │   └── client.js

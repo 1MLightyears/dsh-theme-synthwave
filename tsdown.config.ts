@@ -7,7 +7,7 @@
  */
 import { clientBundle } from './build/tsdown.client.ts'
 
-export default clientBundle('@1MLightyears/dsh-theme-synthwave', [
+export default clientBundle('@1mlightyears/dsh-theme-synthwave', [
   'src/host/index.ts',
 ], {
   // undici / yauzl 必须内联进 node bundle：本插件的 lib/ 需要保持零运行时依赖的

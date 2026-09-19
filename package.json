@@ -1,6 +1,6 @@
 {
   "name": "@1mlightyears/dsh-theme-synthwave",
-  "version": "0.2.1",
+  "version": "0.3.0",
   "description": "DSH Synthwave theme plugin: neon glow hover/focus, translucent panels over image/video background, configurable blur, fontScale root font-size.",
   "type": "module",
   "main": "lib/index.js",
@@ -14,7 +14,10 @@
       "patch": "./cordis.patch.yml"
     },
     "client": {
-      "inject": [],
+      "inject": [
+        "@deepseek-ai/dsh-client-ui-renderer",
+        "@deepseek-ai/dsh-client-ui-theme"
+      ],
       "platform": "web"
     }
   },
@@ -44,8 +47,8 @@
   ],
   "license": "Apache-2.0",
   "devDependencies": {
-    "lightningcss": "^1.32.0",
-    "tsdown": "^0.22.2",
+    "lightningcss": "^1.33.0",
+    "tsdown": "^0.22.14",
     "undici": "^6.28.1",
     "yauzl": "^2.10.0"
   },
