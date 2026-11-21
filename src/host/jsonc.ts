@@ -1,40 +1,9 @@
-// JSONC（带注释的 JSON）工具：解析、按文本定位并原地编辑配置值，供配置文件读写与后台接口复用。
+// JSONC（带注释的 JSON）工具：解析复用 src/shared/jsonc.ts（与浏览器端记录对象反序列化
+// 共用同一份实现）；本文件提供配置文本的容错提取与媒体项编辑（上传/移除/排序用）。
+// 配置项保存统一走 /synthwave-theme-config/save 的整份记录，不再提供按字段原地改写的 setter。
 
-/**
- * 去掉 JSONC 文本中的注释，并清理尾随逗号，返回可直接交给 JSON.parse 的纯 JSON 字符串。
- * @param text 原始 JSONC 文本。
- */
-function stripJsoncComments(text: string): string {
-  let out = ''
-  let inString = false
-  let inLine = false
-  let inBlock = false
-  for (let i = 0; i < text.length; i++) {
-    const c = text[i]
-    const n = text[i + 1]
-    // 行注释状态：遇到换行结束。
-    if (inLine) { if (c === '\n') { inLine = false; out += c } continue }
-    // 块注释状态：遇到 */ 结束。
-    if (inBlock) { if (c === '*' && n === '/') { inBlock = false; i++ } continue }
-    // 字符串内部：原样保留，并跳过转义字符。
-    if (inString) {
-      out += c
-      if (c === '\\' && n !== undefined) { out += n; i++; continue }
-      if (c === '"') inString = false
-      continue
-    }
-    if (c === '"') { inString = true; out += c; continue }
-    if (c === '/' && n === '/') { inLine = true; i++; continue }
-    if (c === '/' && n === '*') { inBlock = true; i++; continue }
-    out += c
-  }
-  return out.replace(/,\s*([}\]])/g, '$1')
-}
-
-/** 解析 JSONC 文本为 JS 对象（注释会被忽略）。 */
-export function parseJsonc(text: string): any {
-  return JSON.parse(stripJsoncComments(text))
-}
+import { parseJsonc, stripJsoncComments } from '../shared/jsonc.ts'
+export { parseJsonc }
 
 /** 从下标 i 起跳过空白与 JSONC 注释，返回第一个有效字符的下标。 */
 function skipTrivia(text: string, i: number): number {
@@ -76,79 +45,6 @@ function findBlockSpan(text: string, blockKey: string): { start: number; end: nu
     return { start: i, end: j }
   }
   return null
-}
-
-/** 在文本中定位 propKey 属性的标量值区间（字符串/数字/布尔/null）。 */
-function findScalarValue(text: string, propKey: string): { start: number; end: number } | null {
-  const keyRe = new RegExp('"' + propKey + '"\\s*:', 'g')
-  let m
-  while ((m = keyRe.exec(text)) !== null) {
-    const i = skipTrivia(text, keyRe.lastIndex)
-    const ch = text[i]
-    // 字符串/数字/布尔/null：按值类型扫描到结束分界。
-    if (ch === '"' || ch === "'") {
-      let j = i + 1
-      while (j < text.length) {
-        const c = text[j]
-        if (c === '\\') { j += 2; continue }
-        if (c === ch) { j++; break }
-        j++
-      }
-      return { start: i, end: j }
-    }
-    const num = /^-?(?:\d+\.?\d*|\.\d+)(?:[eE][+-]?\d+)?/.exec(text.slice(i))
-    if (num) return { start: i, end: i + num[0].length }
-    const boolNull = /^(true|false|null)\b/.exec(text.slice(i))
-    if (boolNull) return { start: i, end: i + boolNull[0].length }
-    return null
-  }
-  return null
-}
-
-/** 返回 text 中 i（不含）之前最近的非空白/非注释字符下标；找不到返回 -1。 */
-function prevCodeCharIndex(text: string, i: number): number {
-  let j = i - 1
-  while (j >= 0) {
-    const c = text[j]
-    // 块注释结束 `*/`：回跳到块注释起点 `/*` 之前。
-    if (c === '/' && j > 0 && text[j - 1] === '*') {
-      const start = text.lastIndexOf('/*', j - 1)
-      j = start < 0 ? -1 : start - 1
-      continue
-    }
-    if (/\s/.test(c)) { j--; continue }
-    return j
-  }
-  return -1
-}
-
-/**
- * 在 blockKey 对象内替换/插入一个标量属性值，保留注释；找不到对象时返回 null。
- * 属性已存在则原地替换，不存在则在对象末尾插入（自动补逗号）。
- */
-export function applyConfigSetScalar(raw: string, blockKey: string, propKey: string, value: string | number | boolean): string | null {
-  const block = findBlockSpan(raw, blockKey)
-  if (block === null) return null
-  const literal = typeof value === 'string' ? JSON.stringify(value) : String(value)
-  const inner = raw.slice(block.start, block.end)
-  const existing = findScalarValue(inner, propKey)
-  if (existing !== null) {
-    const start = block.start + existing.start
-    const end = block.start + existing.end
-    return raw.slice(0, start) + literal + raw.slice(end)
-  }
-  // 不存在则插入到最后一个成员之后（紧贴末个代码字符，视需要补逗号）。
-  const closeAt = block.end - 1
-  const lastCode = prevCodeCharIndex(raw, closeAt)
-  const isEmpty = lastCode <= block.start
-  const needComma = !isEmpty && raw[lastCode] !== '{' && raw[lastCode] !== ',' && raw[lastCode] !== '['
-  const insertAt = isEmpty ? block.start + 1 : lastCode + 1
-  // 取 block 内既有成员的缩进宽度，保证插入项对齐。
-  const indentMatch = /\n([ \t]*)\S[\s\S]*$/.exec(raw.slice(block.start + 1, closeAt))
-  const indent = indentMatch ? indentMatch[1] : '  '
-  const separator = isEmpty ? '\n' + indent : (needComma ? ',' : '') + '\n' + indent
-  const closeTail = isEmpty ? '' : raw.slice(insertAt, closeAt)
-  return raw.slice(0, insertAt) + separator + JSON.stringify(propKey) + ': ' + literal + closeTail + raw.slice(closeAt)
 }
 
 /** 在文本中定位 propKey 属性的字符串/数组值区间，保留原始片段与类型。 */
@@ -282,6 +178,18 @@ export function applyConfigRemove(raw: string, kind: 'video' | 'image', value: s
     const paths = Array.isArray(images.paths) ? images.paths.filter((p) => p !== value) : []
     images.paths = paths
   }
+  return JSON.stringify(obj, null, 2) + '\n'
+}
+
+/** 重排 images.paths：把数组整体原地重写为给定顺序（保留数组外注释）；
+ *  找不到数组或原文解析失败时退回解析重写（注释丢失但值保留）。 */
+export function applyConfigReorderImages(raw: string, values: string[]): string {
+  const edited = setArrayProp(raw, 'images', 'paths', values)
+  if (edited !== null) return edited
+  const obj = parseJsonc(raw)
+  const bg = obj.background || (obj.background = {})
+  const images = bg.images || (bg.images = {})
+  images.paths = values.slice()
   return JSON.stringify(obj, null, 2) + '\n'
 }
 

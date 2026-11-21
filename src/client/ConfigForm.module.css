@@ -102,10 +102,64 @@
   outline-offset: 1px;
 }
 
-.editorHeader {
+/* ── 配置文件抽屉：默认收起，避免日常误编辑 ─────────────────────────────── */
+
+.drawerHeader {
   display: flex;
   align-items: center;
+  gap: 8px;
+  width: 100%;
+  margin-top: 6px;
+  padding: 8px 10px;
+  box-sizing: border-box;
+  border: 1px solid var(--dsw-alias-border-l2);
+  border-radius: 10px;
+  background: var(--dsw-alias-bg-layer-2);
+  color: var(--dsw-alias-label-secondary);
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+
+.drawerHeader:hover {
+  border-color: var(--dsw-alias-label-dimmed);
+}
+
+.drawerHeader:focus-visible {
+  outline: 2px solid var(--dsw-alias-brand-primary);
+  outline-offset: 1px;
+}
+
+.drawerHeader .sectionTitle {
+  flex: 1;
+  margin-top: 0;
+}
+
+.drawerChevron {
+  flex: none;
+  width: 1em;
+  font-size: 11px;
+  line-height: 1;
+  transition: transform .16s ease;
+}
+
+.drawerHeaderOpen .drawerChevron {
+  transform: rotate(90deg);
+}
+
+.drawerHint {
+  flex: none;
+  font-size: 12px;
+  color: var(--dsw-alias-label-tertiary);
+}
+
+.drawerBody {
+  display: flex;
+  flex-direction: column;
   gap: 10px;
+  padding: 10px;
+  border: 1px dashed var(--dsw-alias-border-l2);
+  border-radius: 10px;
 }
 
 .dirty {
@@ -224,4 +278,147 @@
 .buttonDanger:focus-visible {
   outline: 2px solid var(--dsw-alias-state-error-primary);
   outline-offset: 1px;
+}
+
+/* ── 缩略图网格：图片以缩略图卡片展示（替代纯文本条目） ───────────────────── */
+
+.thumbGrid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(112px, 1fr));
+  gap: 10px;
+}
+
+.thumbCard {
+  position: relative;
+  border: 1px solid var(--dsw-alias-border-l2);
+  border-radius: 10px;
+  background: var(--dsw-alias-bg-layer-2);
+  overflow: hidden;
+  cursor: grab;
+  transition: border-color .15s ease, box-shadow .15s ease, opacity .15s ease;
+}
+
+/* 悬停/聚焦时醒目标记：品牌色描边（要求 3）。 */
+.thumbCard:hover,
+.thumbCard:focus-within {
+  border-color: var(--dsw-alias-brand-primary);
+  box-shadow: 0 0 0 1px var(--dsw-alias-brand-primary);
+}
+
+/* 拖拽中：源卡降透明度，落点卡加粗描边提示插入位置。 */
+.thumbCardDragging {
+  opacity: .4;
+}
+
+.thumbCardOver {
+  border-color: var(--dsw-alias-brand-primary);
+  box-shadow: 0 0 0 2px var(--dsw-alias-brand-primary);
+}
+
+/* 固定 16:10 画框 + object-fit: cover，网格整齐且掩盖源图比例差异。 */
+.thumbBox {
+  position: relative;
+  aspect-ratio: 16 / 10;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  background: var(--dsw-alias-bg-layer-1);
+}
+
+.thumbImg {
+  width: 100%;
+  height: 100%;
+  display: block;
+  object-fit: cover;
+}
+
+/* 占位图：SVG 用 CSS mask 绘制在画框中央，着色取主题的 label 色 ——
+   mask 只取形状（忽略原文件 fill="#272636"），因此深色/浅色主题自动跟随。 */
+.thumbPlaceholder {
+  width: 46%;
+  height: 46%;
+  background-color: var(--dsw-alias-label-tertiary);
+  -webkit-mask: url(/synthwave-theme-thumb/placeholder.svg) center / contain no-repeat;
+  mask: url(/synthwave-theme-thumb/placeholder.svg) center / contain no-repeat;
+}
+
+/* 名称条：叠加在缩略图顶部，背景完全透明（要求 3）；用与卡片底色同色的
+   text-shadow 光晕保证在任意图片内容上都可读，深浅主题皆宜。 */
+.thumbName {
+  position: absolute;
+  top: 0;
+  left: 0;
+  right: 0;
+  padding: 3px 24px 3px 7px;
+  font-size: 11px;
+  line-height: 1.4;
+  color: var(--dsw-alias-label-primary);
+  background: transparent;
+  text-shadow: 0 0 4px var(--dsw-alias-bg-layer-3), 0 1px 2px rgba(0, 0, 0, .55);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  user-select: none;
+  pointer-events: none;
+}
+
+/* 移除按钮：卡片右上角，悬停/键盘聚焦时显现（要求 2）。 */
+.thumbRemove {
+  position: absolute;
+  top: 3px;
+  right: 3px;
+  width: 20px;
+  height: 20px;
+  padding: 0;
+  appearance: none;
+  border: 1px solid var(--dsw-alias-state-error-primary);
+  border-radius: 6px;
+  background: var(--dsw-alias-bg-layer-3);
+  color: var(--dsw-alias-state-error-primary);
+  font-size: 11px;
+  line-height: 1;
+  cursor: pointer;
+  opacity: 0;
+  transition: opacity .15s ease;
+}
+
+.thumbCard:hover .thumbRemove,
+.thumbCard:focus-within .thumbRemove {
+  opacity: 1;
+}
+
+.thumbRemove:focus-visible {
+  opacity: 1;
+  outline: 2px solid var(--dsw-alias-state-error-primary);
+  outline-offset: 1px;
+}
+
+.thumbRemove:disabled {
+  cursor: default;
+  opacity: .5;
+}
+
+/* ── 轻量 toast：上传/删除/排序等自动保存动作的结果提示 ──────────────────── */
+
+.toast {
+  position: fixed;
+  left: 50%;
+  bottom: 28px;
+  transform: translateX(-50%);
+  z-index: 1000;
+  max-width: 80%;
+  padding: 8px 16px;
+  border: 1px solid var(--dsw-alias-border-l2);
+  border-radius: 999px;
+  background: var(--dsw-alias-bg-layer-3);
+  color: var(--dsw-alias-label-primary);
+  font-size: 13px;
+  line-height: 1.5;
+  word-break: break-all;
+  box-shadow: 0 6px 24px rgba(0, 0, 0, .35);
+}
+
+.toastError {
+  border-color: var(--dsw-alias-state-error-primary);
+  color: var(--dsw-alias-state-error-primary);
 }

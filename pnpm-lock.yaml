@@ -8,6 +8,9 @@ importers:
 
   .:
     devDependencies:
+      jimp-compact:
+        specifier: 0.16.1-2
+        version: 0.16.1-2
       lightningcss:
         specifier: ^1.33.0
         version: 1.33.0
@@ -17,6 +20,9 @@ importers:
       undici:
         specifier: ^6.28.1
         version: 6.28.1
+      webp-wasm:
+        specifier: ^1.0.6
+        version: 1.0.6
       yauzl:
         specifier: ^2.10.0
         version: 2.10.0
@@ -317,6 +323,9 @@ packages:
     resolution: {integrity: sha512-NkJQA7oZ4YHQhd2+H3BoRFKF3d/XNsiKpHZCQEMH9pDX27hQQLsTyOocyRgaIVtf8gHX3Nt3LPkR4e5EdtPAGQ==}
     engines: {node: ^22.18.0 || >=24.0.0}
 
+  jimp-compact@0.16.1-2:
+    resolution: {integrity: sha512-b2A3rRT1TITzqmaO70U2/uunCh43BQVq7BfRwGPkD5xj8/WZsR3sPTy9DENt+dNZGsel3zBEm1UtYegUxjZW7A==}
+
   lightningcss-android-arm64@1.33.0:
     resolution: {integrity: sha512-gEpRTalKdosp4Bb8qWtc2iOgE5SeIHlpS1up9bFq2wAyYhl1UdTObYiHe98zEM9SQvSoqQZ1IQD0JNpg3Ml5pg==}
     engines: {node: '>= 12.0.0'}
@@ -489,6 +498,9 @@ packages:
     resolution: {integrity: sha512-zj/ob3UsvJGN0whEAKFp53REA5X66hvffVqoCtVQAakJKnKlH+/PcOfMoFwIG/o4rElqLv/ycAFlx8ZlXUorCg==}
     engines: {node: '>=18.12.0'}
 
+  webp-wasm@1.0.6:
+    resolution: {integrity: sha512-RqBXDs/pwLc4dCChFfOw9FvBULRW6o/XGKMSbkWaPuTVtQ0oQx12A/k0rtiKF9fSsb9dxzOFGT7kE2R3jxMszA==}
+
   yauzl@2.10.0:
     resolution: {integrity: sha512-p4a9I6X6nu6IhoGmBqAcbJy1mlC4j27vEPZX9F4L4/vZT3Lyq1VkFHw/V/PUcB9Buo+DG3iHkT0x3Qya58zc3g==}
 
@@ -660,6 +672,8 @@ snapshots:
 
   import-without-cache@0.4.0: {}
 
+  jimp-compact@0.16.1-2: {}
+
   lightningcss-android-arm64@1.33.0:
     optional: true
 
@@ -792,6 +806,8 @@ snapshots:
   undici@6.28.1: {}
 
   verkit@0.3.2: {}
+
+  webp-wasm@1.0.6: {}
 
   yauzl@2.10.0:
     dependencies:

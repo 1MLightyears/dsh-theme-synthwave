@@ -10,9 +10,10 @@ import { clientBundle } from './build/tsdown.client.ts'
 export default clientBundle('@1mlightyears/dsh-theme-synthwave', [
   'src/host/index.ts',
 ], {
-  // undici / yauzl 必须内联进 node bundle：本插件的 lib/ 需要保持零运行时依赖的
-  // 自包含形态（DSH 以 loader entry 直接加载 lib/，加载环境不保证有插件的
-  // node_modules；此前外置 undici 导致 harness 加载即 ERR_MODULE_NOT_FOUND）。
-  // tsdown 对 dependencies/devDependencies 默认都外部化，这里显式覆盖。
-  lib: { noExternal: ['undici', 'yauzl'] },
+  // undici / yauzl / jimp-compact / webp-wasm 必须内联进 node bundle：本插件的 lib/
+  // 需要保持零运行时依赖的自包含形态（DSH 以 loader entry 直接加载 lib/，加载环境不保证
+  // 有插件的 node_modules；此前外置 undici 导致 harness 加载即 ERR_MODULE_NOT_FOUND）。
+  // tsdown 对 dependencies/devDependencies 默认都外部化，这里显式覆盖；
+  // webp-wasm 用正则命中子路径（webp-wasm/webp_node_{dec,enc}.js）。
+  lib: { noExternal: ['undici', 'yauzl', /^jimp-compact($|\/)/, /^webp-wasm($|\/)/] },
 })

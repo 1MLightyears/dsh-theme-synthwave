@@ -2,6 +2,7 @@
 
 import { dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
+import { SPLASH_TEXT_DEFAULT } from '../shared/splash.ts'
 
 /** 包根目录（lib/ 的上一级）与随包发布的示例配置路径。 */
 export const PACKAGE_ROOT = dirname(dirname(fileURLToPath(import.meta.url)))
@@ -27,6 +28,16 @@ export const DEFAULT_CONFIG_JSONC = `{
     "suppressHoverFill": true
   },
   "fontScale": 1.06,
+  // 开屏动画「极光扫描 + 故障脉冲」：always=每次打开页面都播放；once=只在下次打开页面时
+  // 播放一次（浏览器 localStorage 记录，之后不再播放）；off=关闭。
+  // text=屏幕中央的故障脉冲文字（留空字符串表示不显示文字，霓虹线回到屏幕正中）。
+  // bootInject=是否允许宿主在 index.html 里预注入开屏（默认 true：开屏可在插件 JS 包加载前
+  // 就起播，承担启动期加载占位；遇到与其它改启动阶段插件的组合问题时可以关掉，退回旧行为）。
+  "splash": {
+    "mode": "once",
+    "text": "${SPLASH_TEXT_DEFAULT}",
+    "bootInject": true
+  },
   "background": {
     "baseAlpha": 0.5,
     "blur": 2,
@@ -66,4 +77,5 @@ export const DEFAULTS = {
     images: { paths: [], alpha: 0.85, intervalMs: 8000, order: 'sequential' },
   },
   fontScale: 1.06,
+  splash: { mode: 'once', text: SPLASH_TEXT_DEFAULT, bootInject: true },
 }

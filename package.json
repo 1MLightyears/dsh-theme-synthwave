@@ -1,7 +1,7 @@
 {
   "name": "@1mlightyears/dsh-theme-synthwave",
-  "version": "0.3.0",
-  "description": "DSH Synthwave theme plugin: neon glow hover/focus, translucent panels over image/video background, configurable blur, fontScale root font-size.",
+  "version": "1.0.0",
+  "description": "DeepSeek Harness 合成波风格主题插件，带着你的AI回到那个梦幻的年代。",
   "type": "module",
   "main": "lib/index.js",
   "exports": {
@@ -22,13 +22,14 @@
     }
   },
   "scripts": {
-    "build": "node scripts/clean-lib.mjs && tsdown && node scripts/check-bundle.mjs",
+    "build": "node scripts/clean-lib.mjs && tsdown && node scripts/copy-wasm.mjs && node scripts/check-bundle.mjs",
     "prepare": "npm run build",
     "prepublishOnly": "npm run build",
     "postinstall": "node scripts/postinstall.mjs"
   },
   "files": [
     "lib",
+    "resources",
     "scripts",
     "cordis.patch.yml",
     "config.dsh-theme-synthwave.example.jsonc",
@@ -43,13 +44,17 @@
     "theme",
     "synthwave",
     "background",
-    "video"
+    "video",
+    "opening-animation",
+    "splash"
   ],
   "license": "Apache-2.0",
   "devDependencies": {
+    "jimp-compact": "0.16.1-2",
     "lightningcss": "^1.33.0",
     "tsdown": "^0.22.14",
     "undici": "^6.28.1",
+    "webp-wasm": "^1.0.6",
     "yauzl": "^2.10.0"
   },
   "engines": {

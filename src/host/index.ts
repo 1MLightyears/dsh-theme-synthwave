@@ -4,10 +4,14 @@
 import { existsSync } from 'node:fs'
 import { mkdir, readFile, writeFile } from 'node:fs/promises'
 import { dirname, join } from 'node:path'
+import { fileURLToPath } from 'node:url'
 
-import { parseJsonc, applyConfigEdit, applyConfigRemove, applyConfigSetScalar, extractSources } from './jsonc.ts'
+// 必须第一：见 shim.ts 注释（jimp-compact / webp-wasm 的产物需要全局 __dirname）。
+import './shim.ts'
+import { parseJsonc, applyConfigEdit, applyConfigRemove, applyConfigReorderImages, extractSources } from './jsonc.ts'
 import {
   basename,
+  extOf,
   MAX_UPLOAD_BYTES,
   mimeOf,
   reconcileMedia,
@@ -15,10 +19,14 @@ import {
   uniqueFilePath,
   validExtFor,
 } from './media.ts'
+import { classifyImageExt, ensureThumbnail, findThumbnail, isThumbnailFailureCached } from './thumb.ts'
 import { bootstrapPack } from './packInstall.ts'
 import { readBody, readJsonBody } from './http.ts'
 import { profileDirFromBaseUrl, openPath } from './system.ts'
 import { CONFIG_FILENAME, DEFAULT_CONFIG_JSONC, DEFAULTS, EXAMPLE_CONFIG_PATH } from './config.ts'
+import { SPLASH_TEXT_MAX, normalizeSplashText } from '../shared/splash.ts'
+import { normalizeSplashMode } from '../shared/splashGate.ts'
+import { buildSplashInjections, normalizeSplashBootInject, readSplashBootConfigSync } from './splashBoot.ts'
 
 /** 宿主端排错日志前缀，便于在宿主进程输出中 grep 本插件。 */
 const LOG_PREFIX = '[dsh-theme-synthwave]'
@@ -75,9 +83,27 @@ function mergeConfig(parsed: any, issues: string[]): any {
   const pGlow = p.textGlow === undefined ? {} : p.textGlow
   const glowOk = typeof pGlow === 'object' && pGlow !== null && !Array.isArray(pGlow)
   if (p.textGlow !== undefined && !glowOk) issues.push('"textGlow" 应为对象，已回退默认值')
+  const pSplash = p.splash === undefined ? {} : p.splash
+  const splashOk = typeof pSplash === 'object' && pSplash !== null && !Array.isArray(pSplash)
+  if (p.splash !== undefined && !splashOk) issues.push('"splash" 应为对象，已回退默认值')
+  const splashMode = normalizeSplashMode(splashOk ? pSplash.mode : undefined)
+  if (splashOk && pSplash.mode !== undefined && splashMode === 'once' && pSplash.mode !== 'once') {
+    issues.push('"splash.mode" 非法（应为 always|once|off），已回退默认值 once')
+  }
+  const splashText = normalizeSplashText(splashOk ? pSplash.text : undefined)
+  if (splashOk && pSplash.text !== undefined && typeof pSplash.text !== 'string') {
+    issues.push('"splash.text" 应为字符串，已回退默认值')
+  } else if (typeof pSplash.text === 'string' && Array.from(pSplash.text.trim()).length > SPLASH_TEXT_MAX) {
+    issues.push('"splash.text" 超过 ' + SPLASH_TEXT_MAX + ' 个字符，已截断显示')
+  }
+  const splashBootInject = normalizeSplashBootInject(splashOk ? pSplash.bootInject : undefined)
+  if (splashOk && pSplash.bootInject !== undefined && typeof pSplash.bootInject !== 'boolean') {
+    issues.push('"splash.bootInject" 应为布尔值，已回退默认值 true')
+  }
   return {
     ...DEFAULTS, ...(objOk ? p : {}),
     textGlow: { ...DEFAULTS.textGlow, ...(glowOk ? pGlow : {}) },
+    splash: { ...DEFAULTS.splash, ...(splashOk ? pSplash : {}), mode: splashMode, text: splashText, bootInject: splashBootInject },
     background: {
       ...DEFAULTS.background, ...(bgOk ? pBg : {}),
       video: { ...DEFAULTS.background.video, ...(videoOk && pVideo ? pVideo : {}) },
@@ -101,6 +127,24 @@ export function apply(ctx: any): void {
     const profileDir = profileDirFromBaseUrl(c.root?.baseUrl)
     const configPath = profileDir ? join(profileDir, CONFIG_FILENAME) : null
     log('插件加载，profile 目录：' + (profileDir || '未知'))
+
+    // 开屏预注入：DSH 每次渲染 index.html 时 emit 'webserver/index-inject'，监听者只追加
+    // 自己的结构化行（公开服务接口，ui-theme / shortcuts 等第一方插件同款用法）。
+    // 这里只 append 本插件行、内部全 try/catch：失败只记日志并退化为浏览器端兜底，
+    // 绝不改写其它插件的行、也不让异常冒泡进宿主的 index 渲染。
+    // 能力检测：极简 cordis 替身（如测试里的假上下文）没有 on() 时安静跳过。
+    if (typeof c.on === 'function') {
+      c.on('webserver/index-inject', (table: any[]) => {
+        try {
+          if (!Array.isArray(table)) return
+          const boot = readSplashBootConfigSync(configPath)
+          if (boot === null) return
+          for (const row of buildSplashInjections(boot)) table.push(row)
+        } catch (e) {
+          log('开屏预注入失败，退化为客户端开屏：' + String((e as Error)?.message || e))
+        }
+      })
+    }
 
     const nameToTarget = new Map<string, any>()
     const MEDIA_ROOT = profileDir ? join(profileDir, 'dsh-theme-synthwave') : null
@@ -249,6 +293,16 @@ export function apply(ctx: any): void {
           defaultEffect: typeof cfg.background.defaultEffect === 'number' ? cfg.background.defaultEffect : 1,
         },
         fontScale: typeof cfg.fontScale === 'number' ? cfg.fontScale : 1.06,
+        // 开屏动画：always=每次打开都播；once=仅下一次打开播一次；off=关闭。
+        // text=屏幕中央的故障脉冲文字（空字符串=不显示文字、亮线回正中）。
+        splash: {
+          mode: normalizeSplashMode(cfg.splash && cfg.splash.mode),
+          text: normalizeSplashText(cfg.splash && cfg.splash.text),
+          bootInject: normalizeSplashBootInject(cfg.splash && cfg.splash.bootInject),
+        },
+        // 原始配置项形状的完整记录：浏览器端据此创建/灌入“配置记录对象”，
+        // 也是 /save 解锁及后续整体序列化写回的数据源。
+        config: cfg,
         sources,
         configIssues: issues,
       }
@@ -312,6 +366,82 @@ export function apply(ctx: any): void {
       },
     })
     c.effect(() => unregisterMedia)
+
+    // Step 2.5. 注册缩略图服务：命中缓存直接回；未命中则 host 现场生成（jimp-compact /
+    // webp-wasm）后落盘再回；远程 URL、avif 等不支持的引用一律 404 —— 前端据此画占位图
+    //（设计约定：缩略图只为 host 本地文件生成，绝不在浏览器里拉原图）。
+    // 占位图 SVG 从包内 resources/ 提供，前端用 CSS mask 着色，天然跟随深浅色主题。
+    const placeholderSvg = new URL('../resources/image.svg', import.meta.url)
+
+    /** 读取缩略图/占位图文件并带缓存头回包。 */
+    const serveThumbFile = async (res: any, file: string, mime: string, cacheDays: number): Promise<void> => {
+      const bytes = await readFile(file)
+      res.writeHead(200, {
+        'Content-Type': mime,
+        'Content-Length': String(bytes.length),
+        'Cache-Control': 'public, max-age=' + cacheDays,
+      })
+      res.end(bytes)
+    }
+
+    const unregisterThumb = webServer.register({
+      kind: 'prefix',
+      path: '/synthwave-theme-thumb',
+      handler: async (req: any, res: any) => {
+        const raw = String(req.url || '').split('?')[0]
+        try {
+          if (raw === '/synthwave-theme-thumb/placeholder.svg') {
+            await serveThumbFile(res, fileURLToPath(placeholderSvg), 'image/svg+xml', 86400)
+            return
+          }
+          const prefix = '/synthwave-theme-thumb/image/'
+          if (!raw.startsWith(prefix) || raw.length === prefix.length) {
+            res.writeHead(404, { 'Content-Type': 'text/plain' }); res.end('not found'); return
+          }
+          let ref = ''
+          try { ref = decodeURIComponent(raw.slice(prefix.length)) } catch { ref = '' }
+          log('缩略图请求：' + ref)
+          if (ref === '' || /^https?:\/\//i.test(ref) || /[/\\]/.test(ref) || ref === '.' || ref === '..') {
+            res.writeHead(404, { 'Content-Type': 'text/plain' }); res.end('unsupported ref'); return
+          }
+          const ext = extOf(ref)
+          if (classifyImageExt(ext) === 'unsupported') {   // avif 等：直接占位，不做无谓读盘
+            res.writeHead(404, { 'Content-Type': 'text/plain' }); res.end('unsupported format'); return
+          }
+          if (profileDir === null) { res.writeHead(404, { 'Content-Type': 'text/plain' }); res.end('no profile'); return }
+          // 1) 已有缓存 → 直接回（不读源文件）。
+          const cached = await findThumbnail(profileDir, ref)
+          if (cached !== null) { await serveThumbFile(res, cached, mimeOf(cached), 86400); return }
+          if (isThumbnailFailureCached(profileDir, ref)) {
+            res.writeHead(404, { 'Content-Type': 'text/plain' }); res.end('thumbnail failed'); return
+          }
+          // 2) 定位源文件：仅 host 本地裸文件名（远程 URL 在上面已排除）。
+          const dir = mediaDirOf('image')
+          if (dir === null) { res.writeHead(404, { 'Content-Type': 'text/plain' }); res.end('no media dir'); return }
+          const target = await resolveExisting(ref, { cwd: dir })
+          if (target === null) { res.writeHead(404, { 'Content-Type': 'text/plain' }); res.end('source missing'); return }
+          const osPath = fs.processPath(target)
+          // 3) SVG 是矢量：原文件直接当缩略图（浏览器按需缩放），无需栅格化。
+          if (classifyImageExt(ext) === 'passthrough') {
+            await serveThumbFile(res, osPath, 'image/svg+xml', 86400)
+            return
+          }
+          // 4) 惰性生成：读源字节 → jimp/webp-wasm 处理 → 落盘 → 回包。
+          const info: any = await fs.stat(target)
+          const size = info && typeof info.size === 'number' ? info.size : 0
+          if (size > 32 * 1024 * 1024) {   // 与 thumb.ts 的 MAX_SOURCE_BYTES 一致，超限直接占位
+            res.writeHead(404, { 'Content-Type': 'text/plain' }); res.end('source too large'); return
+          }
+          const source = await readFile(osPath)
+          const out = await ensureThumbnail(profileDir, ref, source, ext)
+          if (out === null) { res.writeHead(404, { 'Content-Type': 'text/plain' }); res.end('generate failed'); return }
+          await serveThumbFile(res, out, mimeOf(out), 86400)
+        } catch (e) {
+          try { res.writeHead(500, { 'Content-Type': 'text/plain' }); res.end(String((e as Error)?.message || e)) } catch (e2) { /* ignore */ }
+        }
+      },
+    })
+    c.effect(() => unregisterThumb)
 
     // Step 3. 注册配置读取服务：向浏览器返回合并后的媒体配置。
     const unregisterConfig = webServer.register({
@@ -390,11 +520,13 @@ export function apply(ctx: any): void {
     })
     c.effect(() => unregisterRawConfig)
 
+    // 统一配置写入口：浏览器端把「配置记录对象」整体序列化后以 { raw } 传入；
+    // 编辑器保存同样先反序列化进记录再走这里。因此不再有按字段保存的专用端点。
     const unregisterSaveConfig = webServer.register({
       kind: 'prefix',
       path: '/synthwave-theme-config/save',
       handler: async (req: any, res: any) => {
-        log('交互：保存配置原文')
+        log('交互：保存配置')
         try {
           const body = await readJsonBody(req)
           if (body === null || typeof body.raw !== 'string') {
@@ -425,91 +557,7 @@ export function apply(ctx: any): void {
     })
     c.effect(() => unregisterSaveConfig)
 
-    const unregisterSetSource = webServer.register({
-      kind: 'prefix',
-      path: '/synthwave-theme-config/set',
-      handler: async (req: any, res: any) => {
-        log('交互：设置媒体源')
-        try {
-          const body = await readJsonBody(req)
-          const kind = body && (body.kind === 'video' || body.kind === 'image') ? body.kind : null
-          const value = body && typeof body.value === 'string' ? body.value.trim() : ''
-          if (kind === null || value === '') {
-            res.writeHead(400, { 'Content-Type': 'application/json' })
-            res.end(JSON.stringify({ ok: false, error: '参数无效：需要 kind（video|image）与非空 value' }))
-            return
-          }
-          const isUrl = /^https?:\/\//i.test(value)
-          const isBare = !/[\/\\]/.test(value) && value !== '.' && value !== '..'
-          if (!isUrl && !isBare) {
-            res.writeHead(400, { 'Content-Type': 'application/json' })
-            res.end(JSON.stringify({ ok: false, error: '只接受 http(s) URL 或裸文件名（文件需位于 dsh-theme-synthwave/images 或 video 目录）' }))
-            return
-          }
-          const file = await ensureConfigFile()
-          if (file === null) {
-            res.writeHead(500, { 'Content-Type': 'application/json' })
-            res.end(JSON.stringify({ ok: false, error: 'profile config path unavailable' }))
-            return
-          }
-          const raw = await readFile(file, 'utf8')
-          const next = applyConfigEdit(raw, kind, value)
-          await writeFile(file, next, 'utf8')
-          await reconcileMedia(profileDir, raw, next)
-          res.writeHead(200, { 'Content-Type': 'application/json' })
-          res.end(JSON.stringify({ ok: true, path: file }))
-        } catch (e) {
-          try { res.writeHead(500, { 'Content-Type': 'application/json' }); res.end(JSON.stringify({ ok: false, error: String((e as Error)?.message || e) })) } catch (e2) { /* ignore */ }
-        }
-      },
-    })
-    c.effect(() => unregisterSetSource)
 
-    // 设置动态背景选项（autoplay 策略 / 缓存天数 cacheDays）。
-    const unregisterSetVideoOptions = webServer.register({
-      kind: 'prefix',
-      path: '/synthwave-theme-config/video-options',
-      handler: async (req: any, res: any) => {
-        log('交互：设置动态背景选项')
-        try {
-          const body = await readJsonBody(req)
-          const autoplay = body && (body.autoplay === 'always' || body.autoplay === 'wifi-only' || body.autoplay === 'never') ? body.autoplay : null
-          const cacheDays = body && typeof body.cacheDays === 'number' && isFinite(body.cacheDays) && body.cacheDays >= 0 ? Math.round(body.cacheDays) : null
-          if (autoplay === null && cacheDays === null) {
-            res.writeHead(400, { 'Content-Type': 'application/json' })
-            res.end(JSON.stringify({ ok: false, error: '参数无效：需要 autoplay（always|wifi-only|never）或 cacheDays（非负整数）' }))
-            return
-          }
-          const file = await ensureConfigFile()
-          if (file === null) {
-            res.writeHead(500, { 'Content-Type': 'application/json' })
-            res.end(JSON.stringify({ ok: false, error: 'profile config path unavailable' }))
-            return
-          }
-          let raw = await readFile(file, 'utf8')
-          const applyOne = (prop: string, val: string | number): boolean => {
-            const next = applyConfigSetScalar(raw, 'video', prop, val)
-            if (next !== null) { raw = next; return true }
-            return false
-          }
-          const applied: string[] = []
-          if (autoplay !== null && applyOne('autoplay', autoplay)) applied.push('autoplay')
-          if (cacheDays !== null && applyOne('cacheDays', cacheDays)) applied.push('cacheDays')
-          if (applied.length === 0) {
-            res.writeHead(500, { 'Content-Type': 'application/json' })
-            res.end(JSON.stringify({ ok: false, error: '配置写入失败：未找到 background.video 对象' }))
-            return
-          }
-          const next = raw
-          await writeFile(file, next, 'utf8')
-          res.writeHead(200, { 'Content-Type': 'application/json' })
-          res.end(JSON.stringify({ ok: true, path: file, applied }))
-        } catch (e) {
-          try { res.writeHead(500, { 'Content-Type': 'application/json' }); res.end(JSON.stringify({ ok: false, error: String((e as Error)?.message || e) })) } catch (e2) { /* ignore */ }
-        }
-      },
-    })
-    c.effect(() => unregisterSetVideoOptions)
 
     // 移除视频/图片记录。
     const unregisterRemove = webServer.register({
@@ -544,6 +592,47 @@ export function apply(ctx: any): void {
       },
     })
     c.effect(() => unregisterRemove)
+
+    // 图片顺序重排：把 images.paths 整体重写为给定顺序（自动保存时机之一）。
+    const unregisterReorder = webServer.register({
+      kind: 'prefix',
+      path: '/synthwave-theme-config/reorder',
+      handler: async (req: any, res: any) => {
+        log('交互：重排图片顺序')
+        try {
+          const body = await readJsonBody(req)
+          const next = body && Array.isArray(body.images) ? body.images : null
+          if (next === null || next.some((x: any) => typeof x !== 'string')) {
+            res.writeHead(400, { 'Content-Type': 'application/json' })
+            res.end(JSON.stringify({ ok: false, error: '参数无效：需要 images（字符串数组）' }))
+            return
+          }
+          const file = await ensureConfigFile()
+          if (file === null) {
+            res.writeHead(500, { 'Content-Type': 'application/json' })
+            res.end(JSON.stringify({ ok: false, error: 'profile config path unavailable' }))
+            return
+          }
+          const raw = await readFile(file, 'utf8')
+          // 安全闸：新顺序必须与现有图片集合完全一致（防止错包/旧包把配置里的图片“改丢”）。
+          const current = extractSources(raw).images
+          const same = next.length === current.length &&
+            [...next].sort().join('\u0000') === [...current].sort().join('\u0000')
+          if (!same) {
+            res.writeHead(409, { 'Content-Type': 'application/json' })
+            res.end(JSON.stringify({ ok: false, error: '顺序与当前配置的图片集合不一致（可能页面已过期，请刷新后重试）' }))
+            return
+          }
+          const out = applyConfigReorderImages(raw, next)
+          await writeFile(file, out, 'utf8')
+          res.writeHead(200, { 'Content-Type': 'application/json' })
+          res.end(JSON.stringify({ ok: true, path: file }))
+        } catch (e) {
+          try { res.writeHead(500, { 'Content-Type': 'application/json' }); res.end(JSON.stringify({ ok: false, error: String((e as Error)?.message || e) })) } catch (e2) { /* ignore */ }
+        }
+      },
+    })
+    c.effect(() => unregisterReorder)
 
     const unregisterOpenExample = webServer.register({
       kind: 'prefix',
@@ -616,6 +705,17 @@ export function apply(ctx: any): void {
           const next = applyConfigEdit(raw, kind, basename(dest))
           await writeFile(file, next, 'utf8')
           await reconcileMedia(profileDir, raw, next)
+          // 上传即预热缩略图（fire-and-forget：不拖慢上传响应；并发由 inflight 合并，
+          // 与配置页随后发出的惰性请求去重）。失败无碍——惰性路径会再试并做负缓存。
+          if (kind === 'image' && profileDir !== null) {
+            const ref = basename(dest)
+            void (async () => {
+              if (await findThumbnail(profileDir, ref) !== null) return
+              if (classifyImageExt(extOf(ref)) !== 'process') return
+              const src = await readFile(dest)
+              await ensureThumbnail(profileDir, ref, src, extOf(ref))
+            })().catch((e) => log('上传缩略图预热失败：' + String((e as Error)?.message || e)))
+          }
           res.writeHead(200, { 'Content-Type': 'application/json' })
           res.end(JSON.stringify({ ok: true, path: dest }))
         } catch (e) {
@@ -643,5 +743,14 @@ export function apply(ctx: any): void {
 // 不经 cordis 加载器）。lib 因此保持单一 node 产物：多入口会触发 rolldown chunk
 // 拆分，产出带内容哈希的 chunk 文件名，徒增发布与 git 噪音。
 export { fetchPack, extractPack, manualHelp, parseLatestTagFromLocation, cacheRoot } from './pack.ts'
+export { generateThumbnail, ensureThumbnail, findThumbnail, removeThumbnail, thumbKeyOf, classifyImageExt } from './thumb.ts'
+export { applyConfigReorderImages } from './jsonc.ts'
+export { reconcileMedia } from './media.ts'
 export { bootstrapPack, applyPack } from './packInstall.ts'
 export type { ApplyPackOptions, BootstrapPackOptions } from './packInstall.ts'
+
+// ── 开屏预注入的测试/诊断面 ─────────────────────────────────────────────────
+// 纯函数、无副作用；供 test/splash-boot.test.mjs 直接 import 校验注入行与生成脚本。
+export { buildSplashInjections, readSplashBootConfigSync, normalizeSplashBootInject } from './splashBoot.ts'
+export type { SplashBootConfig, SplashIndexInjection } from './splashBoot.ts'
+

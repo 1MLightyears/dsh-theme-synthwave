@@ -5,6 +5,7 @@ import { unlink } from 'node:fs/promises'
 import { join } from 'node:path'
 
 import { parseJsonc } from './jsonc.ts'
+import { removeThumbnail } from './thumb.ts'
 
 /** 取路径最后一段（兼容 / 与 \ 分隔符），空结果兜底为 'file'。 */
 export function basename(p: string): string {
@@ -13,7 +14,7 @@ export function basename(p: string): string {
 }
 
 /** 取文件扩展名（小写），无扩展名返回空串。 */
-function extOf(name: string): string {
+export function extOf(name: string): string {
   const m = /\.([a-zA-Z0-9]+)$/.exec(name)
   return m ? m[1].toLowerCase() : ''
 }
@@ -111,6 +112,8 @@ export async function reconcileMedia(profileDir: string | null, oldRaw: string, 
     for (const name of before[kind]) {
       if (after[kind].has(name) || after[otherKind].has(name)) continue
       try { await unlink(join(dir, name)) } catch { /* 文件可能已不存在，忽略 */ }
+      // 引用消失同步删缩略图（sha1(ref) 前缀匹配 .webp/.jpg；不存在则静默返回）。
+      await removeThumbnail(profileDir, name)
     }
   }
 }

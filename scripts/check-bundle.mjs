@@ -26,6 +26,9 @@ for (const f of files) {
   while ((m = re.exec(text)) !== null) {
     const spec = m[1]
     if (spec.startsWith('node:') || spec.startsWith('./') || spec.startsWith('../') || isBuiltin(spec)) continue
+    // 模块说明符永不含空白：内联三方代码里的英文散文（如 jimp 的 "... type from \" + x + ..."）
+    // 会被 from\s* 规则误命中，含空格的一律视为误报跳过。
+    if (/\s/.test(spec)) continue
     offenders.push(`${f}: ${spec}`)
   }
 }
